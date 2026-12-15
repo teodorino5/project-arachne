@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 fn default_mcp_port() -> u16 {
     43110
@@ -428,6 +429,22 @@ pub struct PresetPalette {
     pub accent: String,
 }
 
+fn default_agent_renderer() -> String {
+    "pixel-character".to_string()
+}
+
+fn default_room_renderer() -> String {
+    "pixel-office".to_string()
+}
+
+fn default_spiderweb_style() -> String {
+    "classic".to_string()
+}
+
+fn default_source_dir() -> String {
+    "presets".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetManifest {
@@ -440,6 +457,16 @@ pub struct PresetManifest {
     pub palette: PresetPalette,
     #[serde(default)]
     pub room_styles: Vec<String>,
+    #[serde(default = "default_agent_renderer")]
+    pub agent_renderer: String,
+    #[serde(default = "default_room_renderer")]
+    pub room_renderer: String,
+    #[serde(default = "default_spiderweb_style")]
+    pub spiderweb_style: String,
+    #[serde(default)]
+    pub ui_tokens: HashMap<String, String>,
+    #[serde(default = "default_source_dir")]
+    pub source_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

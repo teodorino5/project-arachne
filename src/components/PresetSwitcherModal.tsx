@@ -62,10 +62,11 @@ export function PresetSwitcherModal({
       >
         <div className="modal-head-row">
           <div>
-            <h2>Workspace Presets</h2>
+            <h2>Workspace Presets & Themes</h2>
             <p className="feed-sub">
-              Folder-based visual presets loaded from{" "}
-              <span className="mono-path">presets/&lt;id&gt;/manifest.json</span>
+              Swap the entire visual skin from{" "}
+              <span className="mono-path">presets/*/manifest.json</span> and{" "}
+              <span className="mono-path">themes/*/manifest.json</span>
             </p>
           </div>
           <button
@@ -136,8 +137,9 @@ export function PresetSwitcherModal({
                       ))}
                     </div>
                     <span className="mono-path">
-                      {preset.roomStyles.length} room styles · {preset.frameMs}ms
-                      frame · by {preset.author}
+                      {preset.sourceDir ?? "presets"}/{preset.id} ·{" "}
+                      {preset.agentRenderer ?? "pixel-character"} ·{" "}
+                      {preset.spiderwebStyle ?? "classic"}
                     </span>
                   </div>
                 </div>

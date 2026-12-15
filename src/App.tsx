@@ -30,6 +30,10 @@ import { ChecklistBoardPanel } from "./components/ChecklistBoardPanel";
 import { ToolbeltPanel } from "./components/ToolbeltPanel";
 import { SpiderwebCanvas } from "./components/SpiderwebCanvas";
 import { CeoMorningReportPanel } from "./components/CeoMorningReportPanel";
+import { MissionControlRoomView } from "./components/MissionControlRoomView";
+import { AgentAvatarChip } from "./components/AgentAvatarChip";
+import { AgentVisualModal } from "./components/AgentVisualModal";
+import { RoomCanvasPreview } from "./components/RoomCanvasPreview";
 
 const DEFAULT_HOME_WIDGETS = [
   "spiderweb",
@@ -107,6 +111,7 @@ export function App() {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [customizingAgent, setCustomizingAgent] = useState<Agent | null>(null);
 
   const [studioModal, setStudioModal] = useState<
     { mode: "create" } | { mode: "edit"; studio: Studio } | null
@@ -296,6 +301,36 @@ export function App() {
     presets.find((p) => p.id === snapshot?.config.preset) ??
     presets[0] ??
     null;
+
+  // Apply active preset dataset & optional uiTokens CSS custom properties
+  useEffect(() => {
+    const presetId = activePreset?.id ?? "pixel-office";
+    document.documentElement.dataset.preset = presetId;
+    const appliedKeys: string[] = [];
+    const tokens = activePreset?.uiTokens;
+    if (tokens) {
+      for (const [key, val] of Object.entries(tokens)) {
+        const prop = key.startsWith("--") ? key : `--mc-${key}`;
+        document.documentElement.style.setProperty(prop, val);
+        appliedKeys.push(prop);
+      }
+    }
+    return () => {
+      for (const prop of appliedKeys) {
+        document.documentElement.style.removeProperty(prop);
+      }
+    };
+  }, [activePreset]);
+
+  const isMissionControlRoom =
+    activePreset?.roomRenderer === "mission-control" ||
+    activePreset?.id === "mission-control";
+  const isAvatarChipMode =
+    activePreset?.agentRenderer === "avatar-chip" ||
+    activePreset?.id === "mission-control";
+  const spiderwebStyle =
+    activePreset?.spiderwebStyle ??
+    (activePreset?.id === "mission-control" ? "orbital-core" : "classic");
   const totalRooms = studios.reduce((acc, s) => acc + s.rooms.length, 0);
   const approvedAgents = agents.filter((a) => a.approvalStatus === "approved");
   const pendingApprovals = approvals.filter((a) => a.status === "pending");
@@ -545,7 +580,10 @@ export function App() {
                       key="spiderweb"
                       graph={spiderweb}
                       theme={theme}
+                      spiderwebStyle={spiderwebStyle}
+                      report={ceoReport}
                       onSelectStudio={openStudioAndRoom}
+                      onOpenInbox={() => setInboxOpen(true)}
                     />
                   );
                 }
@@ -845,22 +883,47 @@ export function App() {
                   <span className="mono-path">rooms/{activeRoom.id}</span>
                 </div>
 
-                <PixelOfficeCanvas
+                {isMissionControlRoom ? (
+                  <MissionControlRoomView
+                    room={activeRoom}
+                    agents={activeRoomAgents}
+                    allRooms={activeStudio.rooms}
+                    onUpdateAgent={async (agentId, updates) => {
+                      await api.updateAgentAssignment(agentId, updates);
+                      await refreshAgents();
+                    }}
+                    onCustomizeAgent={(agent) => setCustomizingAgent(agent)}
+                    onOpenConnect={() => setConnectOpen(true)}
+                  />
+                ) : (
+                  <PixelOfficeCanvas
+                    room={activeRoom}
+                    studioColour={activeStudio.colour}
+                    agents={activeRoomAgents}
+                    allRooms={activeStudio.rooms}
+                    preset={activePreset}
+                    theme={theme}
+                    onChangeRoomStyle={async (style) => {
+                      await api.setRoomStyle(
+                        activeStudio.id,
+                        activeRoom.id,
+                        style
+                      );
+                      await refresh();
+                    }}
+                    onUpdateAgent={async (agentId, updates) => {
+                      await api.updateAgentAssignment(agentId, updates);
+                      await refreshAgents();
+                    }}
+                    onCustomizeAgent={(agent) => setCustomizingAgent(agent)}
+                    onOpenConnect={() => setConnectOpen(true)}
+                  />
+                )}
+
+                <RoomCanvasPreview
+                  studioId={activeStudio.id}
                   room={activeRoom}
-                  studioColour={activeStudio.colour}
-                  agents={activeRoomAgents}
-                  allRooms={activeStudio.rooms}
-                  preset={activePreset}
-                  theme={theme}
-                  onChangeRoomStyle={async (style) => {
-                    await api.setRoomStyle(activeStudio.id, activeRoom.id, style);
-                    await refresh();
-                  }}
-                  onUpdateAgent={async (agentId, updates) => {
-                    await api.updateAgentAssignment(agentId, updates);
-                    await refreshAgents();
-                  }}
-                  onOpenConnect={() => setConnectOpen(true)}
+                  onOpenCanvasBoard={() => setStudioTab("canvas")}
                 />
               </section>
             )}
@@ -986,26 +1049,45 @@ export function App() {
                   </span>
                 </div>
                 <div className="agent-summary-strip">
-                  {activeStudioAgents.map((a) => (
-                    <div key={a.id} className="agent-summary-card">
-                      <PixelAvatar
-                        spec={a.visualSpec}
-                        state={a.state}
-                        size={42}
+                  {activeStudioAgents.map((a) =>
+                    isAvatarChipMode ? (
+                      <AgentAvatarChip
+                        key={a.id}
+                        agent={a}
+                        compact
+                        onClick={() => setCustomizingAgent(a)}
                       />
-                      <div className="agent-summary-body">
-                        <div className="agent-summary-head">
-                          <span className="agent-summary-name">{a.name}</span>
-                          <span className="agent-state-tag">{a.state}</span>
-                          <span className="actor-tag">{a.clientType}</span>
+                    ) : (
+                      <div key={a.id} className="agent-summary-card">
+                        <PixelAvatar
+                          spec={a.visualSpec}
+                          state={a.state}
+                          size={42}
+                        />
+                        <div className="agent-summary-body">
+                          <div className="agent-summary-head">
+                            <span className="agent-summary-name">{a.name}</span>
+                            <span className={`agent-state-tag state-${a.state}`}>
+                              {a.state}
+                            </span>
+                            <span className="actor-tag">{a.clientType}</span>
+                          </div>
+                          <div className="agent-summary-sub">
+                            {a.statusLine || a.role}
+                            {a.roomId ? ` · rooms/${a.roomId}` : ""}
+                          </div>
                         </div>
-                        <div className="agent-summary-sub">
-                          {a.statusLine || a.role}
-                          {a.roomId ? ` · rooms/${a.roomId}` : ""}
-                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => setCustomizingAgent(a)}
+                          title="Customize agent visual"
+                        >
+                          Edit look
+                        </button>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  )}
                 </div>
               </section>
             )}
@@ -1077,6 +1159,17 @@ export function App() {
             await refresh();
           }}
           onClose={() => setPresetsOpen(false)}
+        />
+      )}
+
+      {customizingAgent && (
+        <AgentVisualModal
+          agent={customizingAgent}
+          onSave={async (agentId, visualSpec) => {
+            await api.updateAgentCharacter(agentId, visualSpec);
+            await refreshAgents();
+          }}
+          onClose={() => setCustomizingAgent(null)}
         />
       )}
     </div>

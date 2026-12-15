@@ -149,6 +149,11 @@ export interface PresetManifest {
   frameMs: number;
   palette: PresetPalette;
   roomStyles: string[];
+  agentRenderer?: string;
+  roomRenderer?: string;
+  spiderwebStyle?: string;
+  uiTokens?: Record<string, string>;
+  sourceDir?: string;
 }
 
 export interface CommunityManifest {

@@ -29,6 +29,7 @@ interface PixelOfficeCanvasProps {
       statusLine?: string | null;
     }
   ) => Promise<void>;
+  onCustomizeAgent?: (agent: Agent) => void;
   onOpenConnect: () => void;
 }
 
@@ -41,6 +42,7 @@ export function PixelOfficeCanvas({
   theme = "light",
   onChangeRoomStyle,
   onUpdateAgent,
+  onCustomizeAgent,
   onOpenConnect,
 }: PixelOfficeCanvasProps) {
   const activePreset = preset ?? FALLBACK_PRESET;
@@ -344,13 +346,24 @@ export function PixelOfficeCanvas({
               </div>
             </div>
 
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => setSelectedAgentId(null)}
-            >
-              Close
-            </button>
+            <div className="row-actions">
+              {onCustomizeAgent && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onCustomizeAgent(selectedAgent)}
+                >
+                  Customize visual
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setSelectedAgentId(null)}
+              >
+                Close
+              </button>
+            </div>
           </div>
 
           <div className="agent-inspector-controls">

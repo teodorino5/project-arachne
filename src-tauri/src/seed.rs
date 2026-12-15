@@ -339,6 +339,63 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
     ]
 }
 
+fn anime_shorts_storyboard_cards(room_id: &str, ts: &str) -> Vec<CanvasCard> {
+    let entries = [
+        (
+            "hook",
+            "Frame-0 Hook",
+            "Open at t=0.0s with high-contrast original motion from the 30-Short No-Repeat Queue to lock retention in the first 1.5s.",
+            40.0,
+            40.0,
+            "#be123c",
+        ),
+        (
+            "remotion",
+            "Remotion 1080×1920 Scene Kit",
+            "Render 30fps vertical composition with 100% original 2D/3D scene-kit visuals — zero anime-edit copyright risk.",
+            300.0,
+            40.0,
+            "#2563eb",
+        ),
+        (
+            "kokoro",
+            "Kokoro ONNX Voiceover (am_puck)",
+            "Generate crisp narration with am_puck / am_fenrir voice profiles and lock frame-accurate word caption sync.",
+            40.0,
+            210.0,
+            "#0f766e",
+        ),
+        (
+            "qa",
+            "-14 LUFS & short_qa.py Pass",
+            "Verify ffprobe -14 LUFS loudness, inspect short_qa.py frame stills, and schedule into the next Prague release slot.",
+            300.0,
+            210.0,
+            "#b45309",
+        ),
+    ];
+
+    entries
+        .into_iter()
+        .map(|(slug, title, text, x, y, colour)| CanvasCard {
+            id: format!("crd-seed-anime-{room_id}-{slug}"),
+            card_type: "text".to_string(),
+            title: title.to_string(),
+            text: Some(text.to_string()),
+            image: None,
+            link: None,
+            x,
+            y,
+            width: 240.0,
+            height: 150.0,
+            colour: colour.to_string(),
+            author: "seed".to_string(),
+            created_at: ts.to_string(),
+            updated_at: ts.to_string(),
+        })
+        .collect()
+}
+
 pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
     if !root.join("arachne.json").exists() {
         ensure_workspace_initialized(root)?;
@@ -453,7 +510,13 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
                 };
                 write_json_atomic(&room_dir.join("room.json"), &room)?;
 
-                let canvas = if rm_spec.id == spec.canvas_room_id {
+                let canvas = if spec.id == "anime-short-form-studio"
+                    && matches!(rm_spec.id, "animation-render" | "scripts-hooks")
+                {
+                    CanvasBoard {
+                        cards: anime_shorts_storyboard_cards(rm_spec.id, &ts),
+                    }
+                } else if rm_spec.id == spec.canvas_room_id {
                     CanvasBoard {
                         cards: vec![CanvasCard {
                             id: format!("crd-seed-{}", spec.id),
@@ -634,6 +697,19 @@ mod tests {
         assert!(res.skipped_studios.is_empty());
         assert_eq!(res.created_rooms, 11);
         assert_eq!(res.created_agents, 11);
+
+        let anim_canvas = crate::content::get_canvas(
+            &tmp,
+            "anime-short-form-studio",
+            "animation-render",
+        )
+        .expect("animation-render canvas");
+        assert_eq!(anim_canvas.cards.len(), 4);
+
+        let scripts_canvas =
+            crate::content::get_canvas(&tmp, "anime-short-form-studio", "scripts-hooks")
+                .expect("scripts-hooks canvas");
+        assert_eq!(scripts_canvas.cards.len(), 4);
 
         let _ = fs::remove_dir_all(&tmp);
     }
