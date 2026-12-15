@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Room, Studio, WorkspaceSnapshot } from "./types";
+import { ActivityEvent, ActivityFeed, Room, Studio, WorkspaceSnapshot } from "./types";
 
 export const api = {
   getWorkspaceSnapshot: () => invoke<WorkspaceSnapshot>("get_workspace_snapshot"),
@@ -27,4 +27,15 @@ export const api = {
 
   deleteRoom: (studioId: string, roomId: string) =>
     invoke<void>("delete_room", { studioId, roomId }),
+
+  getActivityFeed: (sinceOnly: boolean, limit = 100) =>
+    invoke<ActivityFeed>("get_activity_feed", { sinceOnly, limit }),
+
+  markCaughtUp: () => invoke<string>("mark_caught_up"),
+
+  logHumanNote: (
+    summary: string,
+    studioId: string | null = null,
+    roomId: string | null = null
+  ) => invoke<ActivityEvent>("log_human_note", { studioId, roomId, summary }),
 };

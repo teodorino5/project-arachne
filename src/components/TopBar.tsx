@@ -3,6 +3,7 @@ import { Studio } from "../types";
 interface TopBarProps {
   studios: Studio[];
   activeStudioId: string | null;
+  unreadByStudio: Record<string, number>;
   workspacePath: string;
   onSelectHome: () => void;
   onSelectStudio: (id: string) => void;
@@ -19,6 +20,7 @@ function compactPath(fullPath: string): string {
 export function TopBar({
   studios,
   activeStudioId,
+  unreadByStudio,
   workspacePath,
   onSelectHome,
   onSelectStudio,
@@ -64,22 +66,36 @@ export function TopBar({
       </div>
 
       <nav className="studios-strip" aria-label="Studios">
-        {studios.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={`studio-tab ${activeStudioId === s.id ? "active" : ""}`}
-            onClick={() => onSelectStudio(s.id)}
-          >
-            <span
-              className="studio-dot"
-              style={{ backgroundColor: s.colour }}
-              aria-hidden="true"
-            />
-            <span>{s.name}</span>
-            <span className="studio-count num">{s.rooms.length}</span>
-          </button>
-        ))}
+        {studios.map((s) => {
+          const unread = unreadByStudio[s.id] ?? 0;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              className={`studio-tab ${activeStudioId === s.id ? "active" : ""}`}
+              onClick={() => onSelectStudio(s.id)}
+              title={
+                unread > 0
+                  ? `${s.name} — ${unread} new event${unread === 1 ? "" : "s"}`
+                  : s.name
+              }
+            >
+              <span
+                className={`studio-dot ${unread > 0 ? "active-glow" : ""}`}
+                style={{
+                  backgroundColor: s.colour,
+                  boxShadow:
+                    unread > 0
+                      ? `0 0 0 3px color-mix(in srgb, ${s.colour} 24%, transparent)`
+                      : undefined,
+                }}
+                aria-hidden="true"
+              />
+              <span>{s.name}</span>
+              <span className="studio-count num">{s.rooms.length}</span>
+            </button>
+          );
+        })}
 
         <button
           type="button"

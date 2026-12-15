@@ -34,6 +34,30 @@ export interface WorkspaceSnapshot {
   studios: Studio[];
 }
 
+export interface ActivityActor {
+  kind: "human" | "agent" | "ceo" | string;
+  id: string;
+  name: string;
+}
+
+export interface ActivityEvent {
+  id: string;
+  timestamp: string;
+  kind: string;
+  actor: ActivityActor;
+  studioId: string | null;
+  roomId: string | null;
+  summary: string;
+  detail: string | null;
+}
+
+export interface ActivityFeed {
+  sinceTimestamp: string | null;
+  sinceCount: number;
+  unreadByStudio: Record<string, number>;
+  events: ActivityEvent[];
+}
+
 export const STUDIO_COLOURS = [
   { label: "Forest", value: "#247b50" },
   { label: "Cobalt", value: "#2563eb" },

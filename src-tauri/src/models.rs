@@ -56,3 +56,43 @@ pub struct WorkspaceSnapshot {
 pub struct AppSettings {
     pub workspace_path: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityActor {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+impl ActivityActor {
+    pub fn human() -> Self {
+        Self {
+            kind: "human".to_string(),
+            id: "human".to_string(),
+            name: "You".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityEvent {
+    pub id: String,
+    pub timestamp: String,
+    pub kind: String,
+    pub actor: ActivityActor,
+    pub studio_id: Option<String>,
+    pub room_id: Option<String>,
+    pub summary: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityFeed {
+    pub since_timestamp: Option<String>,
+    pub since_count: usize,
+    pub unread_by_studio: std::collections::HashMap<String, usize>,
+    pub events: Vec<ActivityEvent>,
+}

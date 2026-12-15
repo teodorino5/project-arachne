@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { Room, Studio, WorkspaceSnapshot } from "./types";
+import { ActivityFeed, Room, Studio, WorkspaceSnapshot } from "./types";
 import { TopBar } from "./components/TopBar";
 import { StudioModal } from "./components/StudioModal";
 import { RoomModal } from "./components/RoomModal";
+import { ActivityFeedPanel } from "./components/ActivityFeedPanel";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
+  const [feed, setFeed] = useState<ActivityFeed | null>(null);
+  const [sinceOnly, setSinceOnly] = useState(false);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -22,21 +26,46 @@ export function App() {
     null
   );
 
+  const refreshFeed = useCallback(async (onlySince: boolean) => {
+    try {
+      const data = await api.getActivityFeed(onlySince, 100);
+      setFeed(data);
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       setError(null);
-      const data = await api.getWorkspaceSnapshot();
+      const [data, feedData] = await Promise.all([
+        api.getWorkspaceSnapshot(),
+        api.getActivityFeed(sinceOnly, 100),
+      ]);
       setSnapshot(data);
+      setFeed(feedData);
     } catch (err) {
       setError(String(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sinceOnly]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen("arachne:activity", () => {
+      void refreshFeed(sinceOnly);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [refreshFeed, sinceOnly]);
 
   async function handleSwitchWorkspace() {
     const selected = await openDialog({
@@ -49,6 +78,7 @@ export function App() {
         const next = await api.switchWorkspace(selected);
         setSnapshot(next);
         setActiveStudioId(null);
+        await refreshFeed(sinceOnly);
       } catch (err) {
         setError(String(err));
       }
@@ -97,6 +127,7 @@ export function App() {
       <TopBar
         studios={studios}
         activeStudioId={activeStudio?.id ?? null}
+        unreadByStudio={feed?.unreadByStudio ?? {}}
         workspacePath={snapshot?.workspacePath ?? ""}
         onSelectHome={() => {
           setActiveStudioId(null);
@@ -137,16 +168,24 @@ export function App() {
               </div>
             </div>
 
-            <section className="card">
-              <div className="section-header">
-                <h2 className="section-title">Since you were gone</h2>
-                <span className="section-meta">activity.log.jsonl</span>
-              </div>
-              <p className="card-desc">
-                Quiet for now. Activity feed and offline summary arrive in
-                Milestone 2.
-              </p>
-            </section>
+            <ActivityFeedPanel
+              feed={feed}
+              studios={studios}
+              sinceOnly={sinceOnly}
+              onToggleSinceOnly={(next) => {
+                setSinceOnly(next);
+                void refreshFeed(next);
+              }}
+              onMarkCaughtUp={async () => {
+                await api.markCaughtUp();
+                await refreshFeed(sinceOnly);
+              }}
+              onLogNote={async (summary, studioId) => {
+                await api.logHumanNote(summary, studioId);
+                await refreshFeed(sinceOnly);
+              }}
+              onSelectStudio={(id) => setActiveStudioId(id)}
+            />
 
             <section>
               <div className="section-header">

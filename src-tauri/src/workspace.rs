@@ -104,7 +104,7 @@ pub fn save_workspace_path(app: &AppHandle, path: &Path) -> Result<(), String> {
     write_json_pretty(&file, &settings)
 }
 
-pub fn ensure_workspace_initialized(root: &Path) -> Result<ArachneConfig, String> {
+pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Option<String>), String> {
     fs::create_dir_all(root).map_err(|e| format!("Failed to create workspace {}: {e}", root.display()))?;
     for sub in ["studios", "agents", "skills", "themes", "presets"] {
         fs::create_dir_all(root.join(sub))
@@ -120,9 +120,10 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<ArachneConfig, String
     let config_path = root.join("arachne.json");
     if config_path.exists() {
         let mut cfg: ArachneConfig = read_json(&config_path)?;
+        let since = cfg.last_closed_at.clone().or_else(|| cfg.last_opened_at.clone());
         cfg.last_opened_at = Some(now_iso());
         write_json_pretty(&config_path, &cfg)?;
-        Ok(cfg)
+        Ok((cfg, since))
     } else {
         let workspace_name = root
             .file_name()
@@ -139,8 +140,20 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<ArachneConfig, String
             last_closed_at: None,
         };
         write_json_pretty(&config_path, &cfg)?;
-        Ok(cfg)
+        Ok((cfg, None))
     }
+}
+
+pub fn record_last_closed(root: &Path) -> Result<String, String> {
+    let config_path = root.join("arachne.json");
+    if !config_path.exists() {
+        return Ok(now_iso());
+    }
+    let mut cfg: ArachneConfig = read_json(&config_path)?;
+    let ts = now_iso();
+    cfg.last_closed_at = Some(ts.clone());
+    write_json_pretty(&config_path, &cfg)?;
+    Ok(ts)
 }
 
 fn read_rooms(studio_dir: &Path) -> Result<Vec<Room>, String> {
@@ -171,7 +184,7 @@ pub fn read_workspace_snapshot(root: &Path) -> Result<WorkspaceSnapshot, String>
     let config: ArachneConfig = if config_path.exists() {
         read_json(&config_path)?
     } else {
-        ensure_workspace_initialized(root)?
+        ensure_workspace_initialized(root)?.0
     };
 
     let studios_dir = root.join("studios");
@@ -384,7 +397,7 @@ mod tests {
             "arachne-test-{}",
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
-        let cfg = ensure_workspace_initialized(&tmp).expect("init workspace");
+        let (cfg, _) = ensure_workspace_initialized(&tmp).expect("init workspace");
         assert_eq!(cfg.version, 1);
         assert!(tmp.join("arachne.json").exists());
         assert!(tmp.join("activity.log.jsonl").exists());
