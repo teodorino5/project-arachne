@@ -12,9 +12,9 @@ pub mod workspace;
 use models::{
     ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, ArachneConfig, CanvasBoard,
     CanvasCard, CanvasEdge, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests,
-    JoinSnippet, McpStatus, MorningReport, NoteDocument, NoteSummary, PresetManifest, Room,
-    SeedResult, ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio, StudioWithRooms,
-    WorkspaceEvent, WorkspaceSnapshot,
+    ImportedMedia, JoinSnippet, McpStatus, MorningReport, NoteDocument, NoteSummary,
+    PresetManifest, Room, SeedResult, ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio,
+    StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -502,6 +502,48 @@ fn set_active_preset(
 }
 
 #[tauri::command]
+fn save_custom_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manifest: PresetManifest,
+) -> Result<PresetManifest, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let saved = presets::save_custom_preset(&root, manifest)?;
+    let _ = app.emit("arachne:workspace", true);
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_custom_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    preset_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    presets::delete_custom_preset(&root, &preset_id)?;
+    let _ = app.emit("arachne:workspace", true);
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn list_community_manifests(state: State<'_, AppState>) -> Result<CommunityManifests, String> {
     let root = state
         .workspace_path
@@ -805,6 +847,51 @@ fn delete_canvas_edge(
 }
 
 #[tauri::command]
+fn import_canvas_media(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    source_path: String,
+) -> Result<ImportedMedia, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::import_canvas_media(&root, &studio_id, &room_id, &source_path)
+}
+
+#[tauri::command]
+fn import_showcase_media(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    source_path: String,
+) -> Result<ImportedMedia, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::import_showcase_media(&root, &studio_id, room_id.as_deref(), &source_path)
+}
+
+#[tauri::command]
+fn read_workspace_media(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    relative_path: String,
+) -> Result<String, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::read_workspace_media(&root, &studio_id, room_id.as_deref(), &relative_path)
+}
+
+#[tauri::command]
 fn get_showcase(
     state: State<'_, AppState>,
     studio_id: String,
@@ -1056,6 +1143,31 @@ fn update_workspace_layout(
 }
 
 #[tauri::command]
+fn update_workspace_preferences(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_name: Option<String>,
+    density: Option<String>,
+    stale_days: Option<i64>,
+    accent_override: Option<String>,
+) -> Result<ArachneConfig, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let cfg = workspace::update_workspace_preferences(
+        &root,
+        workspace_name,
+        density,
+        stale_days,
+        accent_override,
+    )?;
+    let _ = app.emit("arachne:workspace", true);
+    Ok(cfg)
+}
+
+#[tauri::command]
 fn seed_default_studios(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1150,6 +1262,8 @@ pub fn run() {
             remove_agent,
             list_presets,
             set_active_preset,
+            save_custom_preset,
+            delete_custom_preset,
             list_community_manifests,
             set_room_style,
             list_notes,
@@ -1162,6 +1276,9 @@ pub fn run() {
             delete_canvas_card,
             upsert_canvas_edge,
             delete_canvas_edge,
+            import_canvas_media,
+            import_showcase_media,
+            read_workspace_media,
             get_showcase,
             pin_showcase_item,
             delete_showcase_item,
@@ -1173,6 +1290,7 @@ pub fn run() {
             get_ceo_report,
             get_spiderweb_graph,
             update_workspace_layout,
+            update_workspace_preferences,
             seed_default_studios,
         ])
         .run(tauri::generate_context!())

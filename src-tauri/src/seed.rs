@@ -339,6 +339,166 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
     ]
 }
 
+pub fn generate_frame0_storyboard_svg() -> &'static str {
+    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060b14"/>
+      <stop offset="60%" stop-color="#0f1d36"/>
+      <stop offset="100%" stop-color="#2a0a18"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#be123c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#060b14" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#bg)"/>
+  <rect width="320" height="180" fill="url(#glow)"/>
+  <g stroke="#2dd4bf" stroke-opacity="0.24" stroke-width="1" fill="none">
+    <rect x="108" y="10" width="104" height="160" rx="6" stroke-dasharray="4 3"/>
+    <line x1="0" y1="132" x2="320" y2="132"/>
+    <circle cx="160" cy="78" r="36"/>
+  </g>
+  <path d="M132 132 L148 76 L160 52 L172 76 L188 132 Z" fill="#060b14" stroke="#2dd4bf" stroke-width="2"/>
+  <circle cx="160" cy="48" r="11" fill="#060b14" stroke="#f59e0b" stroke-width="2"/>
+  <path d="M40 44 L102 68 M280 44 L218 68 M30 104 L112 96 M290 104 L208 96" stroke="#be123c" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+  <rect x="12" y="12" width="126" height="20" rx="4" fill="#0a1322" fill-opacity="0.85" stroke="#2dd4bf" stroke-opacity="0.5"/>
+  <text x="20" y="26" fill="#2dd4bf" font-family="ui-monospace, monospace" font-size="9" font-weight="700">FRAME 00 · 1080×1920</text>
+  <text x="160" y="160" text-anchor="middle" fill="#e6f1ff" font-family="system-ui, sans-serif" font-size="10" font-weight="600">ORIGINAL SCENE KIT HOOK</text>
+</svg>"##
+}
+
+fn encode_gif_lzw_5bit(pixels: &[u8]) -> Vec<u8> {
+    // min_code_size = 4 => Clear = 16, EOI = 17, 5-bit codes throughout by emitting Clear every 12 pixels
+    let mut bit_buf: u32 = 0;
+    let mut bit_count: u32 = 0;
+    let mut packed: Vec<u8> = Vec::with_capacity(pixels.len());
+
+    let mut push_code = |code: u32| {
+        bit_buf |= (code & 0x1f) << bit_count;
+        bit_count += 5;
+        while bit_count >= 8 {
+            packed.push((bit_buf & 0xff) as u8);
+            bit_buf >>= 8;
+            bit_count -= 8;
+        }
+    };
+
+    push_code(16); // Clear
+    for (idx, &px) in pixels.iter().enumerate() {
+        push_code((px & 0x0f) as u32);
+        if (idx + 1) % 12 == 0 && idx + 1 < pixels.len() {
+            push_code(16); // Reset dict before 5-bit table fills
+        }
+    }
+    push_code(17); // EOI
+    if bit_count > 0 {
+        packed.push((bit_buf & 0xff) as u8);
+    }
+
+    let mut out = Vec::with_capacity(packed.len() + packed.len() / 255 + 4);
+    out.push(4); // LZW minimum code size = 4
+    for chunk in packed.chunks(255) {
+        out.push(chunk.len() as u8);
+        out.extend_from_slice(chunk);
+    }
+    out.push(0); // Block terminator
+    out
+}
+
+pub fn generate_anime_preview_gif() -> Vec<u8> {
+    const W: u16 = 160;
+    const H: u16 = 90;
+    let mut gif = Vec::with_capacity(16_000);
+
+    // Header: GIF89a
+    gif.extend_from_slice(b"GIF89a");
+    // Logical Screen Descriptor: 160x90, GCT flag=1, color res=7, sort=0, GCT size=3 (16 colors)
+    gif.extend_from_slice(&W.to_le_bytes());
+    gif.extend_from_slice(&H.to_le_bytes());
+    gif.push(0b1111_0011);
+    gif.push(0); // bg color index
+    gif.push(0); // pixel aspect ratio
+
+    // 16-color Global Color Table (48 bytes)
+    let palette: [(u8, u8, u8); 16] = [
+        (6, 11, 20),     // 0: #060b14 dark navy
+        (45, 212, 191),  // 1: #2dd4bf teal
+        (190, 18, 60),   // 2: #be123c crimson
+        (245, 158, 11),  // 3: #f59e0b amber
+        (16, 30, 52),    // 4: #101e34 panel navy
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+        (0, 0, 0),
+    ];
+    for (r, g, b) in palette {
+        gif.push(r);
+        gif.push(g);
+        gif.push(b);
+    }
+
+    // NETSCAPE2.0 looping application extension (infinite loop)
+    gif.extend_from_slice(&[
+        0x21, 0xFF, 0x0B, b'N', b'E', b'T', b'S', b'C', b'A', b'P', b'E', b'2', b'.', b'0', 0x03,
+        0x01, 0x00, 0x00, 0x00,
+    ]);
+
+    for frame in 0..2u8 {
+        // Graphic Control Extension: delay 45 (450ms)
+        gif.extend_from_slice(&[0x21, 0xF9, 0x04, 0x04, 45, 0, 0, 0]);
+        // Image Descriptor
+        gif.push(0x2C);
+        gif.extend_from_slice(&0u16.to_le_bytes());
+        gif.extend_from_slice(&0u16.to_le_bytes());
+        gif.extend_from_slice(&W.to_le_bytes());
+        gif.extend_from_slice(&H.to_le_bytes());
+        gif.push(0x00); // no local color table
+
+        let mut pixels = vec![0u8; (W as usize) * (H as usize)];
+        let cx = (W / 2) as i32;
+        let cy = (H / 2) as i32;
+        for y in 0..H as i32 {
+            for x in 0..W as i32 {
+                let dx = x - cx;
+                let dy = y - cy;
+                let dist2 = dx * dx + dy * dy;
+                let mut col = 0u8;
+                if x <= 2 || x >= W as i32 - 3 || y <= 2 || y >= H as i32 - 3 {
+                    col = if frame == 0 { 1 } else { 3 };
+                } else if (x >= 56 && x <= 104) && (y == 10 || y == 80) {
+                    col = 1;
+                } else if (x == 56 || x == 104) && (y >= 10 && y <= 80) {
+                    col = 4;
+                } else if frame == 0 && (700..=860).contains(&dist2) {
+                    col = 1;
+                } else if frame == 1 && (960..=1180).contains(&dist2) {
+                    col = 3;
+                } else if dist2 <= 220 {
+                    col = if frame == 0 { 2 } else { 1 };
+                } else if (y == 45 && dx.abs() > 26 && dx.abs() < 64)
+                    || (frame == 1 && (y == 32 || y == 58) && dx.abs() > 36 && dx.abs() < 70)
+                {
+                    col = 2;
+                }
+                pixels[(y as usize) * (W as usize) + (x as usize)] = col;
+            }
+        }
+        gif.extend_from_slice(&encode_gif_lzw_5bit(&pixels));
+    }
+
+    gif.push(0x3B); // GIF trailer
+    gif
+}
+
 fn anime_shorts_storyboard_board(room_id: &str, ts: &str) -> CanvasBoard {
     let entries = [
         (
@@ -375,7 +535,7 @@ fn anime_shorts_storyboard_board(room_id: &str, ts: &str) -> CanvasBoard {
         ),
     ];
 
-    let cards: Vec<CanvasCard> = entries
+    let mut cards: Vec<CanvasCard> = entries
         .into_iter()
         .map(|(slug, title, text, x, y, colour)| CanvasCard {
             id: format!("crd-seed-anime-{room_id}-{slug}"),
@@ -395,7 +555,7 @@ fn anime_shorts_storyboard_board(room_id: &str, ts: &str) -> CanvasBoard {
         })
         .collect();
 
-    let edges = vec![
+    let mut edges = vec![
         CanvasEdge {
             id: format!("edg-seed-anime-{room_id}-1"),
             from_card: format!("crd-seed-anime-{room_id}-hook"),
@@ -430,6 +590,65 @@ fn anime_shorts_storyboard_board(room_id: &str, ts: &str) -> CanvasBoard {
             created_at: ts.to_string(),
         },
     ];
+
+    if room_id == "animation-render" {
+        let still_id = format!("crd-seed-anime-{room_id}-still");
+        let gif_id = format!("crd-seed-anime-{room_id}-gif");
+        cards.push(CanvasCard {
+            id: still_id.clone(),
+            card_type: "image".to_string(),
+            title: "Frame-0 Storyboard Still".to_string(),
+            text: Some("Original 9:16 silhouette composition & safe-zone guide.".to_string()),
+            image: Some("media/frame-0-silhouette.svg".to_string()),
+            link: None,
+            x: 40.0,
+            y: 240.0,
+            width: 240.0,
+            height: 190.0,
+            colour: "#2dd4bf".to_string(),
+            author: "seed".to_string(),
+            created_at: ts.to_string(),
+            updated_at: ts.to_string(),
+        });
+        cards.push(CanvasCard {
+            id: gif_id.clone(),
+            card_type: "image".to_string(),
+            title: "Render Loop Preview (GIF)".to_string(),
+            text: Some("2-frame looping motion preview from Remotion Scene Kit.".to_string()),
+            image: Some("media/short-preview.gif".to_string()),
+            link: None,
+            x: 640.0,
+            y: 40.0,
+            width: 240.0,
+            height: 190.0,
+            colour: "#be123c".to_string(),
+            author: "seed".to_string(),
+            created_at: ts.to_string(),
+            updated_at: ts.to_string(),
+        });
+        edges.push(CanvasEdge {
+            id: format!("edg-seed-anime-{room_id}-4"),
+            from_card: format!("crd-seed-anime-{room_id}-hook"),
+            from_side: "bottom".to_string(),
+            to_card: still_id,
+            to_side: "top".to_string(),
+            label: "frame-0 visual".to_string(),
+            colour: "#2dd4bf".to_string(),
+            style: "dashed".to_string(),
+            created_at: ts.to_string(),
+        });
+        edges.push(CanvasEdge {
+            id: format!("edg-seed-anime-{room_id}-5"),
+            from_card: format!("crd-seed-anime-{room_id}-remotion"),
+            from_side: "right".to_string(),
+            to_card: gif_id,
+            to_side: "left".to_string(),
+            label: "loop preview".to_string(),
+            colour: "#be123c".to_string(),
+            style: "solid".to_string(),
+            created_at: ts.to_string(),
+        });
+    }
 
     CanvasBoard { cards, edges }
 }
@@ -551,6 +770,20 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
                 let canvas = if spec.id == "anime-short-form-studio"
                     && matches!(rm_spec.id, "animation-render" | "scripts-hooks")
                 {
+                    if rm_spec.id == "animation-render" {
+                        let media_dir = room_dir.join("media");
+                        fs::create_dir_all(&media_dir)
+                            .map_err(|e| format!("Failed to create media dir: {e}"))?;
+                        write_text_atomic(
+                            &media_dir.join("frame-0-silhouette.svg"),
+                            generate_frame0_storyboard_svg(),
+                        )?;
+                        fs::write(
+                            media_dir.join("short-preview.gif"),
+                            generate_anime_preview_gif(),
+                        )
+                        .map_err(|e| format!("Failed to write short-preview.gif: {e}"))?;
+                    }
                     anime_shorts_storyboard_board(rm_spec.id, &ts)
                 } else if rm_spec.id == spec.canvas_room_id {
                     let first_id = format!("crd-seed-{}-1", spec.id);
@@ -788,8 +1021,34 @@ mod tests {
             "animation-render",
         )
         .expect("animation-render canvas");
-        assert_eq!(anim_canvas.cards.len(), 4);
-        assert_eq!(anim_canvas.edges.len(), 3);
+        assert_eq!(anim_canvas.cards.len(), 6);
+        assert_eq!(anim_canvas.edges.len(), 5);
+
+        let gif_bytes = fs::read(
+            tmp.join("studios/anime-short-form-studio/rooms/animation-render/media/short-preview.gif"),
+        )
+        .expect("read seeded gif");
+        assert!(gif_bytes.starts_with(b"GIF89a"));
+        assert_eq!(*gif_bytes.last().unwrap(), 0x3B);
+        assert!(gif_bytes.windows(11).any(|w| w == b"NETSCAPE2.0"));
+
+        let gif_url = crate::content::read_workspace_media(
+            &tmp,
+            "anime-short-form-studio",
+            Some("animation-render"),
+            "media/short-preview.gif",
+        )
+        .unwrap();
+        assert!(gif_url.starts_with("data:image/gif;base64,"));
+
+        let svg_url = crate::content::read_workspace_media(
+            &tmp,
+            "anime-short-form-studio",
+            Some("animation-render"),
+            "media/frame-0-silhouette.svg",
+        )
+        .unwrap();
+        assert!(svg_url.starts_with("data:image/svg+xml;base64,"));
 
         let scripts_canvas =
             crate::content::get_canvas(&tmp, "anime-short-form-studio", "scripts-hooks")

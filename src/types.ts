@@ -6,6 +6,9 @@ export interface ArachneConfig {
   hiddenWidgets?: string[];
   mcpPort?: number;
   mcpEnabled?: boolean;
+  density?: "compact" | "comfortable" | "spacious" | string;
+  staleDays?: number;
+  accentOverride?: string | null;
   lastOpenedAt: string | null;
   lastClosedAt: string | null;
 }
@@ -348,6 +351,13 @@ export interface SeedResult {
   createdAgents: number;
   skippedAgents: number;
   summary: string;
+}
+
+export interface ImportedMedia {
+  relativePath: string;
+  dataUrl: string;
+  fileName: string;
+  mime: string;
 }
 
 export const AGENT_STATES: AgentState[] = [

@@ -31,6 +31,7 @@ import { ToolbeltPanel } from "./components/ToolbeltPanel";
 import { SpiderwebCanvas } from "./components/SpiderwebCanvas";
 import { CeoMorningReportPanel } from "./components/CeoMorningReportPanel";
 import { MissionControlRoomView } from "./components/MissionControlRoomView";
+import { FlatEditorialRoomView } from "./components/FlatEditorialRoomView";
 import { AgentAvatarChip } from "./components/AgentAvatarChip";
 import { AgentVisualModal } from "./components/AgentVisualModal";
 import { RoomCanvasPreview } from "./components/RoomCanvasPreview";
@@ -153,8 +154,9 @@ export function App() {
   const refresh = useCallback(async () => {
     try {
       setError(null);
+      const data = await api.getWorkspaceSnapshot();
+      const staleDays = data.config.staleDays ?? 7;
       const [
-        data,
         feedData,
         agentList,
         approvalList,
@@ -163,14 +165,13 @@ export function App() {
         reportData,
         graphData,
       ] = await Promise.all([
-        api.getWorkspaceSnapshot(),
         api.getActivityFeed(sinceOnly, 100),
         api.listAgents(),
         api.listApprovals(),
         api.getMcpStatus(),
         api.listPresets(),
-        api.getCeoReport(3, 24),
-        api.getSpiderwebGraph(3),
+        api.getCeoReport(staleDays, 24),
+        api.getSpiderwebGraph(staleDays),
       ]);
       setSnapshot(data);
       setFeed(feedData);
@@ -302,10 +303,12 @@ export function App() {
     presets[0] ??
     null;
 
-  // Apply active preset dataset & optional uiTokens CSS custom properties
+  // Apply active preset dataset, workspace density, accent override & uiTokens
   useEffect(() => {
     const presetId = activePreset?.id ?? "pixel-office";
     document.documentElement.dataset.preset = presetId;
+    document.documentElement.dataset.density =
+      snapshot?.config.density ?? "comfortable";
     const appliedKeys: string[] = [];
     const tokens = activePreset?.uiTokens;
     if (tokens) {
@@ -315,22 +318,38 @@ export function App() {
         appliedKeys.push(prop);
       }
     }
+    const accentOverride = snapshot?.config.accentOverride?.trim();
+    if (accentOverride) {
+      document.documentElement.style.setProperty("--primary", accentOverride);
+      document.documentElement.style.setProperty("--accent", accentOverride);
+      appliedKeys.push("--primary", "--accent");
+    }
     return () => {
       for (const prop of appliedKeys) {
         document.documentElement.style.removeProperty(prop);
       }
     };
-  }, [activePreset]);
+  }, [activePreset, snapshot?.config.density, snapshot?.config.accentOverride]);
 
   const isMissionControlRoom =
     activePreset?.roomRenderer === "mission-control" ||
     activePreset?.id === "mission-control";
+  const isFlatEditorialRoom =
+    activePreset?.roomRenderer === "flat-editorial" ||
+    activePreset?.id === "flat-editorial";
   const isAvatarChipMode =
     activePreset?.agentRenderer === "avatar-chip" ||
     activePreset?.id === "mission-control";
+  const isMinimalBadgeMode =
+    activePreset?.agentRenderer === "minimal-badge" ||
+    activePreset?.id === "flat-editorial";
   const spiderwebStyle =
     activePreset?.spiderwebStyle ??
-    (activePreset?.id === "mission-control" ? "orbital-core" : "classic");
+    (activePreset?.id === "mission-control"
+      ? "orbital-core"
+      : activePreset?.id === "flat-editorial"
+        ? "minimal-graph"
+        : "classic");
   const totalRooms = studios.reduce((acc, s) => acc + s.rooms.length, 0);
   const approvedAgents = agents.filter((a) => a.approvalStatus === "approved");
   const pendingApprovals = approvals.filter((a) => a.status === "pending");
@@ -895,6 +914,18 @@ export function App() {
                     onCustomizeAgent={(agent) => setCustomizingAgent(agent)}
                     onOpenConnect={() => setConnectOpen(true)}
                   />
+                ) : isFlatEditorialRoom ? (
+                  <FlatEditorialRoomView
+                    room={activeRoom}
+                    agents={activeRoomAgents}
+                    allRooms={activeStudio.rooms}
+                    onUpdateAgent={async (agentId, updates) => {
+                      await api.updateAgentAssignment(agentId, updates);
+                      await refreshAgents();
+                    }}
+                    onCustomizeAgent={(agent) => setCustomizingAgent(agent)}
+                    onOpenConnect={() => setConnectOpen(true)}
+                  />
                 ) : (
                   <PixelOfficeCanvas
                     room={activeRoom}
@@ -1057,6 +1088,27 @@ export function App() {
                         compact
                         onClick={() => setCustomizingAgent(a)}
                       />
+                    ) : isMinimalBadgeMode ? (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className="editorial-agent-pill"
+                        onClick={() => setCustomizingAgent(a)}
+                      >
+                        <span
+                          className="editorial-monogram sm"
+                          style={{
+                            backgroundColor:
+                              a.visualSpec.primaryColour || "#1d4ed8",
+                          }}
+                        >
+                          {a.name.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span className="agent-summary-name">{a.name}</span>
+                        <span className={`agent-state-tag state-${a.state}`}>
+                          {a.state}
+                        </span>
+                      </button>
                     ) : (
                       <div key={a.id} className="agent-summary-card">
                         <PixelAvatar
@@ -1154,10 +1206,12 @@ export function App() {
       {presetsOpen && (
         <PresetSwitcherModal
           activePresetId={snapshot?.config.preset ?? "pixel-office"}
+          config={snapshot?.config ?? null}
           onSelectPreset={async (presetId) => {
             await api.setActivePreset(presetId);
             await refresh();
           }}
+          onWorkspaceChanged={refresh}
           onClose={() => setPresetsOpen(false)}
         />
       )}

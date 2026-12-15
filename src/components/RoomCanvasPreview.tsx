@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { CanvasCard, CanvasEdge, Room } from "../types";
 import { cardRect, computeBezierEdge } from "../canvas/canvasGeometry";
+import { isGifSource, resolveMediaUrl } from "./MediaThumb";
 
 interface RoomCanvasPreviewProps {
   studioId: string;
@@ -16,6 +17,7 @@ export function RoomCanvasPreview({
 }: RoomCanvasPreviewProps) {
   const [cards, setCards] = useState<CanvasCard[]>([]);
   const [edges, setEdges] = useState<CanvasEdge[]>([]);
+  const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -23,17 +25,33 @@ export function RoomCanvasPreview({
     setLoading(true);
     api
       .getCanvas(studioId, room.id)
-      .then((board) => {
-        if (active) {
-          setCards(board.cards ?? []);
-          setEdges(board.edges ?? []);
-          setLoading(false);
-        }
+      .then(async (board) => {
+        if (!active) return;
+        const loadedCards = board.cards ?? [];
+        setCards(loadedCards);
+        setEdges(board.edges ?? []);
+        setLoading(false);
+
+        const nextThumbs: Record<string, string> = {};
+        await Promise.all(
+          loadedCards
+            .filter((c) => Boolean(c.image))
+            .map(async (c) => {
+              try {
+                const url = await resolveMediaUrl(studioId, c.image!, room.id);
+                nextThumbs[c.id] = url;
+              } catch {
+                // ignore broken image
+              }
+            })
+        );
+        if (active) setThumbMap(nextThumbs);
       })
       .catch(() => {
         if (active) {
           setCards([]);
           setEdges([]);
+          setThumbMap({});
           setLoading(false);
         }
       });
@@ -180,6 +198,8 @@ export function RoomCanvasPreview({
               card.text && card.text.length > 40
                 ? `${card.text.slice(0, 39)}…`
                 : card.text ?? "";
+            const thumbUrl = thumbMap[card.id];
+            const gif = isGifSource(card.image);
             return (
               <g key={card.id}>
                 <rect
@@ -200,23 +220,54 @@ export function RoomCanvasPreview({
                 />
                 <text
                   x={r.x + 14}
-                  y={r.y + 32}
+                  y={r.y + 30}
                   className="minimap-card-title"
                 >
                   {clippedTitle}
                 </text>
-                {clippedText && (
-                  <text
-                    x={r.x + 14}
-                    y={r.y + 56}
-                    className="minimap-card-text"
-                  >
-                    {clippedText}
-                  </text>
+                {thumbUrl ? (
+                  <>
+                    <image
+                      href={thumbUrl}
+                      x={r.x + 12}
+                      y={r.y + 38}
+                      width={r.w - 24}
+                      height={Math.max(44, r.h - 62)}
+                      preserveAspectRatio="xMidYMid slice"
+                    />
+                    <rect
+                      x={r.x + r.w - 46}
+                      y={r.y + 42}
+                      width="30"
+                      height="16"
+                      rx="4"
+                      fill={gif ? "#f59e0b" : "#2dd4bf"}
+                    />
+                    <text
+                      x={r.x + r.w - 31}
+                      y={r.y + 54}
+                      textAnchor="middle"
+                      fill="#041218"
+                      fontSize="10"
+                      fontWeight="700"
+                    >
+                      {gif ? "GIF" : "IMG"}
+                    </text>
+                  </>
+                ) : (
+                  clippedText && (
+                    <text
+                      x={r.x + 14}
+                      y={r.y + 56}
+                      className="minimap-card-text"
+                    >
+                      {clippedText}
+                    </text>
+                  )
                 )}
                 <text
                   x={r.x + 14}
-                  y={r.y + r.h - 14}
+                  y={r.y + r.h - 10}
                   className="minimap-card-meta"
                 >
                   {card.author || "human"} · {card.type}

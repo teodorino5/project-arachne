@@ -206,6 +206,9 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Optio
             hidden_widgets: Vec::new(),
             mcp_port: 43110,
             mcp_enabled: true,
+            density: "comfortable".to_string(),
+            stale_days: 7,
+            accent_override: None,
             last_opened_at: Some(now_iso()),
             last_closed_at: None,
         };
@@ -477,6 +480,60 @@ pub fn update_workspace_layout(
     }
     cfg.layout = clean_layout;
     cfg.hidden_widgets = clean_hidden;
+    write_json_atomic(&config_path, &cfg)?;
+    Ok(cfg)
+}
+
+pub fn update_workspace_preferences(
+    root: &Path,
+    workspace_name: Option<String>,
+    density: Option<String>,
+    stale_days: Option<i64>,
+    accent_override: Option<String>,
+) -> Result<ArachneConfig, String> {
+    let config_path = root.join("arachne.json");
+    if !config_path.exists() {
+        ensure_workspace_initialized(root)?;
+    }
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut cfg: ArachneConfig = read_json(&config_path)?;
+
+    if let Some(name) = workspace_name {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return Err("Workspace name cannot be empty".to_string());
+        }
+        cfg.workspace_name = clean.to_string();
+    }
+
+    if let Some(d) = density {
+        let clean = d.trim().to_ascii_lowercase();
+        if !matches!(clean.as_str(), "compact" | "comfortable" | "spacious") {
+            return Err(format!(
+                "Invalid density '{d}' (expected compact, comfortable, or spacious)"
+            ));
+        }
+        cfg.density = clean;
+    }
+
+    if let Some(days) = stale_days {
+        if !(1..=365).contains(&days) {
+            return Err("stale_days must be between 1 and 365".to_string());
+        }
+        cfg.stale_days = days;
+    }
+
+    if let Some(acc) = accent_override {
+        let clean = acc.trim();
+        if clean.is_empty() {
+            cfg.accent_override = None;
+        } else {
+            cfg.accent_override = Some(clean.to_string());
+        }
+    }
+
     write_json_atomic(&config_path, &cfg)?;
     Ok(cfg)
 }

@@ -1,6 +1,6 @@
 use crate::models::{
-    CanvasBoard, CanvasCard, CanvasEdge, ChecklistDoc, ChecklistItem, NoteDocument, NoteSummary,
-    ShowcaseIndex, ShowcaseItem, Studio,
+    CanvasBoard, CanvasCard, CanvasEdge, ChecklistDoc, ChecklistItem, ImportedMedia, NoteDocument,
+    NoteSummary, ShowcaseIndex, ShowcaseItem, Studio,
 };
 use crate::workspace::{
     now_iso, read_json, read_room, read_studio, slugify, validate_id, workspace_write_lock,
@@ -529,6 +529,169 @@ pub fn delete_canvas_edge(
         return Err(format!("Canvas edge '{edge_id}' not found"));
     }
     write_json_atomic(&path, &board)
+}
+
+const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
+
+pub fn media_mime_from_ext(ext: &str) -> Option<&'static str> {
+    match ext.trim().to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn import_media_into_dir(
+    source_path: &str,
+    dest_dir: &Path,
+    rel_prefix: &str,
+) -> Result<ImportedMedia, String> {
+    let src = Path::new(source_path.trim());
+    if source_path.trim().is_empty() || !src.exists() || !src.is_file() {
+        return Err(format!("Source media file not found: '{source_path}'"));
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "Media file must have a supported extension (.png, .jpg, .jpeg, .webp, .gif, .svg)".to_string())?;
+    let mime = media_mime_from_ext(&ext).ok_or_else(|| {
+        format!(
+            "Unsupported media extension '.{ext}' (expected png, jpg, jpeg, webp, gif, or svg)"
+        )
+    })?;
+
+    let meta = fs::metadata(src).map_err(|e| format!("Failed to read media metadata: {e}"))?;
+    if meta.len() as usize > MAX_MEDIA_BYTES {
+        return Err("Media file exceeds 20 MB limit".to_string());
+    }
+    let bytes = fs::read(src).map_err(|e| format!("Failed to read media file: {e}"))?;
+
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(slugify)
+        .unwrap_or_else(|| "media".to_string());
+    let ts = Utc::now().timestamp_millis();
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = format!("{stem}-{ts}-{seq}.{ext}");
+
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("Failed to create media dir {}: {e}", dest_dir.display()))?;
+    let dest_path = dest_dir.join(&file_name);
+    fs::write(&dest_path, &bytes)
+        .map_err(|e| format!("Failed to write media file {}: {e}", dest_path.display()))?;
+
+    let data_url = format!("data:{mime};base64,{}", encode_base64(&bytes));
+    Ok(ImportedMedia {
+        relative_path: format!("{rel_prefix}/{file_name}"),
+        data_url,
+        file_name,
+        mime: mime.to_string(),
+    })
+}
+
+pub fn import_canvas_media(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    source_path: &str,
+) -> Result<ImportedMedia, String> {
+    let _ = read_room(root, studio_id, room_id)?;
+    let media_dir = root
+        .join("studios")
+        .join(studio_id)
+        .join("rooms")
+        .join(room_id)
+        .join("media");
+    import_media_into_dir(source_path, &media_dir, "media")
+}
+
+pub fn import_showcase_media(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    source_path: &str,
+) -> Result<ImportedMedia, String> {
+    let showcase_dir = showcase_dir_path(root, studio_id, room_id)?;
+    let media_dir = showcase_dir.join("media");
+    import_media_into_dir(source_path, &media_dir, "showcase/media")
+}
+
+pub fn read_workspace_media(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    relative_path: &str,
+) -> Result<String, String> {
+    let _ = read_studio(root, studio_id)?;
+    let clean_rel = validate_showcase_rel_path(relative_path)?;
+    let ext = clean_rel
+        .extension()
+        .and_then(|e| e.to_str())
+        .ok_or_else(|| format!("Media path missing extension: '{relative_path}'"))?;
+    let mime = media_mime_from_ext(ext).ok_or_else(|| {
+        format!("Unsupported media type '.{ext}' for '{relative_path}'")
+    })?;
+
+    let base_dir = if let Some(rid) = room_id.filter(|s| !s.trim().is_empty()) {
+        let _ = read_room(root, studio_id, rid)?;
+        root.join("studios")
+            .join(studio_id)
+            .join("rooms")
+            .join(rid)
+    } else {
+        root.join("studios").join(studio_id)
+    };
+
+    let candidate = base_dir.join(&clean_rel);
+    let target = if candidate.exists() && candidate.is_file() {
+        candidate
+    } else {
+        let showcase_candidate = base_dir.join("showcase").join(&clean_rel);
+        if showcase_candidate.exists() && showcase_candidate.is_file() {
+            showcase_candidate
+        } else {
+            return Err(format!("Media file not found: '{relative_path}'"));
+        }
+    };
+
+    let meta = fs::metadata(&target).map_err(|e| format!("Failed to stat media: {e}"))?;
+    if meta.len() as usize > MAX_MEDIA_BYTES {
+        return Err("Media file exceeds 20 MB limit".to_string());
+    }
+    let bytes = fs::read(&target).map_err(|e| format!("Failed to read media file: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 
 fn showcase_dir_path(
@@ -1081,6 +1244,41 @@ mod tests {
             updated_studio.toolbelt,
             vec!["Roblox Studio MCP", "PIL Sprite Packer"]
         );
+
+        // Media import & read (canvas + showcase) + path traversal rejection
+        let src_svg = tmp.join("sample-frame.svg");
+        fs::write(&src_svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>").unwrap();
+        let imported = import_canvas_media(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            src_svg.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(imported.relative_path.starts_with("media/"));
+        assert_eq!(imported.mime, "image/svg+xml");
+        assert!(imported.data_url.starts_with("data:image/svg+xml;base64,"));
+
+        let loaded_url =
+            read_workspace_media(&tmp, &st.studio.id, Some(&rm.id), &imported.relative_path)
+                .unwrap();
+        assert_eq!(loaded_url, imported.data_url);
+
+        let showcase_imp = import_showcase_media(
+            &tmp,
+            &st.studio.id,
+            None,
+            src_svg.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(showcase_imp.relative_path.starts_with("showcase/media/"));
+        let loaded_sh =
+            read_workspace_media(&tmp, &st.studio.id, None, &showcase_imp.relative_path).unwrap();
+        assert_eq!(loaded_sh, showcase_imp.data_url);
+
+        // Path traversal rejected
+        assert!(read_workspace_media(&tmp, &st.studio.id, Some(&rm.id), "../studio.json").is_err());
+        assert!(read_workspace_media(&tmp, &st.studio.id, Some(&rm.id), "/etc/passwd").is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

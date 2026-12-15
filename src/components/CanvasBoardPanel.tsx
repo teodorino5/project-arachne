@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { CanvasCard, CanvasEdge, Room } from "../types";
 import {
@@ -9,6 +10,11 @@ import {
   computeRubberBandPath,
   getPortPoint,
 } from "../canvas/canvasGeometry";
+import {
+  MediaLightbox,
+  MediaThumb,
+  primeMediaCache,
+} from "./MediaThumb";
 
 interface CanvasBoardPanelProps {
   studioId: string;
@@ -39,8 +45,12 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [link, setLink] = useState("");
+  const [image, setImage] = useState("");
   const [colour, setColour] = useState("#ffffff");
   const [pinning, setPinning] = useState(false);
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(
+    null
+  );
 
   // Pan & zoom state
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
@@ -56,6 +66,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     title: string;
     text: string;
     link: string;
+    image: string;
     colour: string;
   } | null>(null);
 
@@ -230,19 +241,90 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     }
   }
 
+  async function handleQuickImportMedia() {
+    if (!room) return;
+    const selected = await openDialog({
+      multiple: false,
+      title: "Select an image or GIF to pin on Canvas",
+      filters: [
+        {
+          name: "Images & GIFs",
+          extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"],
+        },
+      ],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    setPinning(true);
+    setError(null);
+    try {
+      const imported = await api.importCanvasMedia(studioId, room.id, selected);
+      primeMediaCache(studioId, imported.relativePath, imported.dataUrl, room.id);
+      const offset = (cards.length % 4) * 44;
+      const cleanTitle = imported.fileName.replace(/\.[^.]+$/, "");
+      const created = await api.pinCanvasCard({
+        studioId,
+        roomId: room.id,
+        cardType: "image",
+        title: cleanTitle || "Image",
+        text: null,
+        image: imported.relativePath,
+        link: null,
+        x: Math.round((40 - pan.x) / zoom + offset),
+        y: Math.round((40 - pan.y) / zoom + offset),
+        colour: "#ffffff",
+      });
+      setCards((prev) => [...prev, created]);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setPinning(false);
+    }
+  }
+
+  async function handlePickMediaForForm(
+    onPicked: (relativePath: string, fileName: string) => void
+  ) {
+    if (!room) return;
+    const selected = await openDialog({
+      multiple: false,
+      title: "Select an image or GIF",
+      filters: [
+        {
+          name: "Images & GIFs",
+          extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"],
+        },
+      ],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    try {
+      const imported = await api.importCanvasMedia(studioId, room.id, selected);
+      primeMediaCache(studioId, imported.relativePath, imported.dataUrl, room.id);
+      onPicked(imported.relativePath, imported.fileName);
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
   async function handlePin(e: React.FormEvent) {
     e.preventDefault();
-    if (!room || (!title.trim() && !text.trim() && !link.trim())) return;
+    if (!room || (!title.trim() && !text.trim() && !link.trim() && !image.trim()))
+      return;
     setPinning(true);
     setError(null);
     try {
       const offset = (cards.length % 4) * 44;
+      const cardType = image.trim()
+        ? "image"
+        : link.trim()
+          ? "link"
+          : "note";
       const created = await api.pinCanvasCard({
         studioId,
         roomId: room.id,
-        cardType: link.trim() ? "link" : "note",
-        title: title.trim() || "Note",
+        cardType,
+        title: title.trim() || (cardType === "image" ? "Image" : "Note"),
         text: text.trim() || null,
+        image: image.trim() || null,
         link: link.trim() || null,
         x: Math.round((40 - pan.x) / zoom + offset),
         y: Math.round((40 - pan.y) / zoom + offset),
@@ -252,6 +334,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
       setTitle("");
       setText("");
       setLink("");
+      setImage("");
       setShowPinForm(false);
     } catch (err) {
       setError(String(err));
@@ -280,11 +363,14 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
 
   async function handleSaveCardEdit(card: CanvasCard) {
     if (!room || !cardEditDraft) return;
+    const nextImage = cardEditDraft.image.trim() || null;
     const updated: CanvasCard = {
       ...card,
+      type: nextImage ? "image" : card.type,
       title: cardEditDraft.title.trim() || card.title,
       text: cardEditDraft.text.trim() || null,
       link: cardEditDraft.link.trim() || null,
+      image: nextImage,
       colour: cardEditDraft.colour,
     };
     setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
@@ -593,6 +679,16 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
 
           <button
             type="button"
+            className="btn btn-sm"
+            disabled={pinning}
+            onClick={() => void handleQuickImportMedia()}
+            title="Import a local PNG, JPG, WebP, GIF, or SVG onto this Canvas"
+          >
+            + Image / GIF
+          </button>
+
+          <button
+            type="button"
             className="btn btn-sm btn-primary"
             onClick={() => setShowPinForm((s) => !s)}
           >
@@ -636,6 +732,28 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
             placeholder="Optional URL"
             disabled={pinning}
           />
+          <input
+            type="text"
+            value={image}
+            onChange={(e) => setImage(e.target.value)}
+            placeholder="Image/GIF URL or pick file"
+            disabled={pinning}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={pinning}
+            onClick={() =>
+              void handlePickMediaForForm((rel, fileName) => {
+                setImage(rel);
+                if (!title.trim()) {
+                  setTitle(fileName.replace(/\.[^.]+$/, ""));
+                }
+              })
+            }
+          >
+            Pick file
+          </button>
           <div className="swatch-row">
             {CARD_COLOURS.map((hex) => (
               <button
@@ -651,7 +769,10 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
           <button
             type="submit"
             className="btn btn-sm btn-primary"
-            disabled={pinning || (!title.trim() && !text.trim() && !link.trim())}
+            disabled={
+              pinning ||
+              (!title.trim() && !text.trim() && !link.trim() && !image.trim())
+            }
           >
             Pin
           </button>
@@ -913,7 +1034,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
                         placeholder="Title"
                       />
                       <textarea
-                        rows={3}
+                        rows={2}
                         value={cardEditDraft.text}
                         onChange={(e) =>
                           setCardEditDraft({
@@ -923,6 +1044,32 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
                         }
                         placeholder="Text"
                       />
+                      <div className="row-actions">
+                        <input
+                          type="text"
+                          value={cardEditDraft.image}
+                          onChange={(e) =>
+                            setCardEditDraft({
+                              ...cardEditDraft,
+                              image: e.target.value,
+                            })
+                          }
+                          placeholder="Image/GIF path or URL"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            void handlePickMediaForForm((rel) =>
+                              setCardEditDraft((d) =>
+                                d ? { ...d, image: rel } : d
+                              )
+                            )
+                          }
+                        >
+                          File
+                        </button>
+                      </div>
                       <div className="swatch-row">
                         {CARD_COLOURS.map((hex) => (
                           <button
@@ -974,6 +1121,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
                                 title: card.title || "",
                                 text: card.text || "",
                                 link: card.link || "",
+                                image: card.image || "",
                                 colour: card.colour || "#ffffff",
                               });
                             }}
@@ -991,6 +1139,16 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
                           </button>
                         </div>
                       </div>
+                      {card.image && (
+                        <MediaThumb
+                          studioId={studioId}
+                          roomId={room.id}
+                          src={card.image}
+                          alt={card.title || "Canvas image"}
+                          className="canvas-card-media"
+                          onExpand={(url, alt) => setLightbox({ url, alt })}
+                        />
+                      )}
                       {card.text && (
                         <p className="canvas-card-text">{card.text}</p>
                       )}
@@ -1018,6 +1176,14 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
           </div>
         )}
       </div>
+
+      {lightbox && (
+        <MediaLightbox
+          url={lightbox.url}
+          alt={lightbox.alt}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </section>
   );
 }

@@ -12,7 +12,8 @@ Built with **Tauri v2 (Rust)**, **React + TypeScript**, and **pure 2D Canvas** �
 - **Zero model cost for the app**: The built-in CEO rules engine (`ceo.rs`) is 100% deterministic Rust — stale studio/room detection, blocked-agent alerts, pending approvals, open checklists, recurring-pattern schedule suggestions, and Morning Reports run locally at $0.
 - **Featherweight & calm**: Pure HTML5 2D Canvas (no WebGL/3D, no heavy UI frameworks). All canvas animations automatically pause when the window is unfocused, the document is hidden, or `prefers-reduced-motion` is enabled — keeping idle CPU near zero. True-neutral Dark and Light themes included.
 - **Human-in-the-loop by default**: New agents register via `arachne_join` and land in the **Approval Inbox**. Until you approve them, they can read the handbook, inspect notes, customize their pixel character, and send heartbeats — but cannot write notes, pin deliverables, answer checklists, or enter active working states.
-- **Folder-based visual presets**: Rooms render through swappable preset manifests (`presets/<id>/manifest.json`), starting with **Pixel Office v1** (6 room styles + customizable pixel characters).
+- **Folder-based visual themes & Open Customization Studio**: Switch between **3 built-in themes** — **Pixel Office** (2D Canvas pixel rooms & animated characters), **Mission Control** (tactical telemetry & orbital Spiderweb), and **Flat Editorial** (warm Swiss alabaster paper, typographic roster, architectural schematic, 0% idle CPU) — or build and save your own custom themes to `themes/<slug>/manifest.json` with live color pickers, renderer selection, UI density (`compact` / `comfortable` / `spacious`), global accent override, and CEO stale-day thresholds.
+- **Interactive Canvas Connections & Pictures / GIFs**: Wire spatial `canvas.json` cards together with interactive connections, and import local images or animated GIFs (`.png`, `.jpg`, `.webp`, `.gif`, `.svg`) directly into room `media/` and `showcase/media/` folders with inline previews, GIF badges, Room Canvas Preview mini-maps, and click-to-expand lightbox viewing.
 
 ---
 
@@ -34,7 +35,7 @@ Live 2D Canvas room view with customizable pixel characters animating their real
 ![Pixel Office 2D Canvas room with animated Claude agents](docs/screenshots/03-pixel-office.png)
 
 ### Room Canvas Board
-Spatial `canvas.json` board with draggable, pinnable text, link, and image cards shared between you and your agents.
+Spatial `canvas.json` board with draggable, pinnable text, link, and image/GIF cards, interactive card-to-card connections, inline media previews with lightbox, and live Room Canvas Preview mini-maps shared between you and your agents.
 
 ![Studio Room Canvas board with draggable cards](docs/screenshots/04-canvas-board.png)
 
@@ -85,19 +86,24 @@ project-arachne/
 ├── approvals.json              # Pending & resolved human-in-the-loop approvals
 ├── agents/
 │   └── <agent-id>.json         # Agent metadata, auth token, state, and visualSpec
-├── presets/
-│   └── pixel-office/
-│       └── manifest.json       # Pluggable room preset definition
+├── presets/                    # Built-in & legacy room preset manifests
+├── themes/
+│   ├── pixel-office/manifest.json
+│   ├── mission-control/manifest.json
+│   ├── flat-editorial/manifest.json
+│   └── <custom-theme>/manifest.json
 └── studios/
     └── <studio-id>/
         ├── studio.json         # Studio metadata, colour, toolbelt
         ├── checklist.json      # Studio Q&A and checklist board
         ├── brain/*.md          # Studio-wide Markdown brain notes
         ├── showcase/
-        │   └── showcase.json   # Studio-level pinned deliverables
+        │   ├── showcase.json   # Studio-level pinned deliverables
+        │   └── media/*         # Imported Showcase images & GIFs
         └── rooms/<room-id>/
             ├── room.json       # Room metadata & visual style
-            ├── canvas.json     # Spatial draggable cards
+            ├── canvas.json     # Spatial draggable cards & connections
+            ├── media/*         # Imported Canvas images & GIFs
             ├── notes/*.md      # Room-specific Markdown notes
             └── showcase/
                 └── showcase.json
@@ -194,3 +200,9 @@ npm run build
 # Run the Rust unit, stdio, and MCP/REST integration test suite
 cd src-tauri && cargo test
 ```
+
+---
+
+## License
+
+Project Arachne is released under the [MIT License](LICENSE).

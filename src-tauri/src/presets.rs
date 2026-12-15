@@ -4,7 +4,7 @@ use crate::models::{
     PresetPalette, Room,
 };
 use crate::workspace::{
-    ensure_workspace_initialized, now_iso, read_json, validate_id, workspace_write_lock,
+    ensure_workspace_initialized, now_iso, read_json, slugify, validate_id, workspace_write_lock,
     write_json_atomic,
 };
 use serde::de::DeserializeOwned;
@@ -103,6 +103,54 @@ pub fn default_mission_control_manifest() -> PresetManifest {
     }
 }
 
+pub fn default_flat_editorial_manifest() -> PresetManifest {
+    let mut ui_tokens = HashMap::new();
+    ui_tokens.insert("--bg".to_string(), "#f6f4ef".to_string());
+    ui_tokens.insert("--surface".to_string(), "#ffffff".to_string());
+    ui_tokens.insert("--surface-raised".to_string(), "#fbfaf7".to_string());
+    ui_tokens.insert("--border".to_string(), "#d8d3c8".to_string());
+    ui_tokens.insert("--border-strong".to_string(), "#bdb6a7".to_string());
+    ui_tokens.insert("--ink".to_string(), "#181816".to_string());
+    ui_tokens.insert("--ink-muted".to_string(), "#57534e".to_string());
+    ui_tokens.insert("--ink-faint".to_string(), "#78716c".to_string());
+    ui_tokens.insert("--accent".to_string(), "#1d4ed8".to_string());
+    ui_tokens.insert("--accent-amber".to_string(), "#b45309".to_string());
+    ui_tokens.insert("--danger".to_string(), "#b91c1c".to_string());
+
+    PresetManifest {
+        id: "flat-editorial".to_string(),
+        name: "Flat Editorial".to_string(),
+        version: 1,
+        description:
+            "Crisp Swiss-editorial warm paper with hairline borders, minimal agent badges, and blueprint Spiderweb."
+                .to_string(),
+        author: "Project Arachne".to_string(),
+        frame_ms: 84,
+        palette: PresetPalette {
+            floor_light: "#f6f4ef".to_string(),
+            floor_dark: "#ece8df".to_string(),
+            wall: "#ffffff".to_string(),
+            trim: "#d8d3c8".to_string(),
+            desk: "#e7e2d6".to_string(),
+            desk_top: "#ffffff".to_string(),
+            accent: "#1d4ed8".to_string(),
+        },
+        room_styles: vec![
+            "flat-editorial".to_string(),
+            "desk-loft".to_string(),
+            "research-lab".to_string(),
+            "war-room".to_string(),
+            "atelier".to_string(),
+            "screening-room".to_string(),
+        ],
+        agent_renderer: "minimal-badge".to_string(),
+        room_renderer: "flat-editorial".to_string(),
+        spiderweb_style: "minimal-graph".to_string(),
+        ui_tokens,
+        source_dir: "themes".to_string(),
+    }
+}
+
 pub fn ensure_default_preset_unlocked(workspace: &Path) -> Result<(), String> {
     let pixel_path = workspace
         .join("presets")
@@ -121,6 +169,15 @@ pub fn ensure_default_preset_unlocked(workspace: &Path) -> Result<(), String> {
         let manifest = default_mission_control_manifest();
         write_json_atomic(&mc_path, &manifest)?;
     }
+
+    let fe_path = workspace
+        .join("themes")
+        .join("flat-editorial")
+        .join("manifest.json");
+    if !fe_path.exists() {
+        let manifest = default_flat_editorial_manifest();
+        write_json_atomic(&fe_path, &manifest)?;
+    }
     Ok(())
 }
 
@@ -133,7 +190,11 @@ pub fn ensure_default_preset(workspace: &Path) -> Result<(), String> {
         .join("themes")
         .join("mission-control")
         .join("manifest.json");
-    if pixel_path.exists() && mc_path.exists() {
+    let fe_path = workspace
+        .join("themes")
+        .join("flat-editorial")
+        .join("manifest.json");
+    if pixel_path.exists() && mc_path.exists() && fe_path.exists() {
         return Ok(());
     }
     let _guard = workspace_write_lock()
@@ -204,7 +265,8 @@ pub fn list_presets(workspace: &Path) -> Result<Vec<PresetManifest>, String> {
         let rank = |id: &str| match id {
             "pixel-office" => 0,
             "mission-control" => 1,
-            _ => 2,
+            "flat-editorial" => 2,
+            _ => 3,
         };
         rank(&a.id)
             .cmp(&rank(&b.id))
@@ -212,6 +274,113 @@ pub fn list_presets(workspace: &Path) -> Result<Vec<PresetManifest>, String> {
             .then_with(|| a.id.cmp(&b.id))
     });
     Ok(presets)
+}
+
+pub fn save_custom_preset(
+    workspace: &Path,
+    mut manifest: PresetManifest,
+) -> Result<PresetManifest, String> {
+    let clean_name = manifest.name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Preset name cannot be empty".to_string());
+    }
+    manifest.name = clean_name;
+
+    let clean_id = if manifest.id.trim().is_empty() {
+        slugify(&manifest.name)
+    } else {
+        slugify(manifest.id.trim())
+    };
+    validate_id(&clean_id)?;
+    manifest.id = clean_id.clone();
+
+    if manifest.version == 0 {
+        manifest.version = 1;
+    }
+    if manifest.frame_ms == 0 {
+        manifest.frame_ms = 84;
+    }
+    if manifest.author.trim().is_empty() {
+        manifest.author = "Custom".to_string();
+    }
+    if manifest.agent_renderer.trim().is_empty() {
+        manifest.agent_renderer = "pixel-character".to_string();
+    }
+    if manifest.room_renderer.trim().is_empty() {
+        manifest.room_renderer = "pixel-office".to_string();
+    }
+    if manifest.spiderweb_style.trim().is_empty() {
+        manifest.spiderweb_style = "classic".to_string();
+    }
+    if manifest.room_styles.is_empty() {
+        manifest.room_styles = vec![manifest.room_renderer.clone()];
+    }
+    manifest.source_dir = "themes".to_string();
+
+    let manifest_path = workspace
+        .join("themes")
+        .join(&clean_id)
+        .join("manifest.json");
+    {
+        let _guard = workspace_write_lock()
+            .lock()
+            .map_err(|_| "Workspace write lock poisoned".to_string())?;
+        write_json_atomic(&manifest_path, &manifest)?;
+    }
+
+    let _ = activity::append_event(
+        workspace,
+        "workspace.preset_saved",
+        ActivityActor::human(),
+        None,
+        None,
+        format!("Saved custom theme {} ({clean_id})", manifest.name),
+        None,
+    );
+
+    Ok(manifest)
+}
+
+pub fn delete_custom_preset(workspace: &Path, preset_id: &str) -> Result<(), String> {
+    let clean_id = preset_id.trim();
+    validate_id(clean_id)?;
+    if matches!(clean_id, "pixel-office" | "mission-control" | "flat-editorial") {
+        return Err(format!("Cannot delete built-in preset '{clean_id}'"));
+    }
+
+    let dir = workspace.join("themes").join(clean_id);
+    {
+        let _guard = workspace_write_lock()
+            .lock()
+            .map_err(|_| "Workspace write lock poisoned".to_string())?;
+        if !dir.exists() {
+            return Err(format!("Custom preset '{clean_id}' does not exist"));
+        }
+        fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Failed to delete custom preset '{clean_id}': {e}"))?;
+
+        let config_path = workspace.join("arachne.json");
+        if config_path.exists() {
+            if let Ok(mut cfg) = read_json::<ArachneConfig>(&config_path) {
+                if cfg.preset == clean_id {
+                    cfg.preset = "pixel-office".to_string();
+                    let _ = write_json_atomic(&config_path, &cfg);
+                }
+            }
+        }
+    }
+
+    let _ = activity::append_event(
+        workspace,
+        "workspace.preset_deleted",
+        ActivityActor::human(),
+        None,
+        None,
+        format!("Deleted custom theme {clean_id}"),
+        None,
+    );
+
+    Ok(())
 }
 
 pub fn set_active_preset(workspace: &Path, preset_id: &str) -> Result<ArachneConfig, String> {
@@ -421,11 +590,15 @@ mod tests {
         fs::write(broken_dir.join("manifest.json"), "{ invalid json").unwrap();
 
         let presets = list_presets(&tmp).expect("list presets");
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 4);
         assert_eq!(presets[0].id, "pixel-office");
         assert_eq!(presets[1].id, "mission-control");
         assert_eq!(presets[1].source_dir, "themes");
-        assert_eq!(presets[2].id, "zen-studio");
+        assert_eq!(presets[2].id, "flat-editorial");
+        assert_eq!(presets[2].agent_renderer, "minimal-badge");
+        assert_eq!(presets[2].room_renderer, "flat-editorial");
+        assert_eq!(presets[2].spiderweb_style, "minimal-graph");
+        assert_eq!(presets[3].id, "zen-studio");
 
         let err = set_active_preset(&tmp, "nonexistent").unwrap_err();
         assert!(err.contains("does not exist"));
@@ -494,18 +667,75 @@ mod tests {
         fs::write(tmp.join("presets/bad-preset/manifest.json"), "[]").unwrap();
 
         let manifests = list_community_manifests(&tmp).expect("list community manifests");
-        assert_eq!(manifests.presets.len(), 2);
+        assert_eq!(manifests.presets.len(), 3);
         assert_eq!(manifests.presets[0].id, "pixel-office");
         assert_eq!(manifests.presets[1].id, "mission-control");
+        assert_eq!(manifests.presets[2].id, "flat-editorial");
         assert_eq!(manifests.skills.len(), 1);
         assert_eq!(manifests.skills[0].id, "niche-research");
         assert_eq!(manifests.skills[0].tags, vec!["kdp", "research"]);
-        assert_eq!(manifests.themes.len(), 2);
+        assert_eq!(manifests.themes.len(), 3);
         assert!(manifests.themes.iter().any(|t| t.id == "mission-control"));
+        assert!(manifests.themes.iter().any(|t| t.id == "flat-editorial"));
         assert!(manifests
             .themes
             .iter()
             .any(|t| t.id == "warm-paper" && t.palette.is_some()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn custom_preset_crud_and_workspace_preferences() {
+        let tmp = temp_workspace("custom-prefs");
+        ensure_workspace_initialized(&tmp).expect("init workspace");
+        assert!(tmp.join("themes/flat-editorial/manifest.json").exists());
+
+        // Built-ins cannot be deleted
+        assert!(delete_custom_preset(&tmp, "pixel-office").is_err());
+        assert!(delete_custom_preset(&tmp, "mission-control").is_err());
+        assert!(delete_custom_preset(&tmp, "flat-editorial").is_err());
+
+        // Save custom theme
+        let mut custom = default_flat_editorial_manifest();
+        custom.id = String::new();
+        custom.name = "Nordic Ink".to_string();
+        let saved = save_custom_preset(&tmp, custom).expect("save custom preset");
+        assert_eq!(saved.id, "nordic-ink");
+        assert_eq!(saved.source_dir, "themes");
+        assert!(tmp.join("themes/nordic-ink/manifest.json").exists());
+
+        // Activate custom theme, then delete -> falls back to pixel-office
+        set_active_preset(&tmp, "nordic-ink").expect("activate custom");
+        assert_eq!(read_config(&tmp).unwrap().preset, "nordic-ink");
+        delete_custom_preset(&tmp, "nordic-ink").expect("delete custom");
+        assert!(!tmp.join("themes/nordic-ink").exists());
+        assert_eq!(read_config(&tmp).unwrap().preset, "pixel-office");
+
+        // Workspace preferences update
+        let prefs = crate::workspace::update_workspace_preferences(
+            &tmp,
+            Some("My Studio HQ".into()),
+            Some("compact".into()),
+            Some(5),
+            Some("#7c3aed".into()),
+        )
+        .expect("update preferences");
+        assert_eq!(prefs.workspace_name, "My Studio HQ");
+        assert_eq!(prefs.density, "compact");
+        assert_eq!(prefs.stale_days, 5);
+        assert_eq!(prefs.accent_override.as_deref(), Some("#7c3aed"));
+
+        // Clearing accent override with empty string
+        let cleared = crate::workspace::update_workspace_preferences(
+            &tmp,
+            None,
+            None,
+            None,
+            Some("".into()),
+        )
+        .expect("clear accent");
+        assert_eq!(cleared.accent_override, None);
 
         let _ = fs::remove_dir_all(&tmp);
     }

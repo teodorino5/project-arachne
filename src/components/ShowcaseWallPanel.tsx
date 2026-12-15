@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Room, ShowcaseItem, Studio } from "../types";
+import {
+  MediaLightbox,
+  MediaThumb,
+  isImagePath,
+  primeMediaCache,
+} from "./MediaThumb";
 
 interface ShowcaseWallPanelProps {
   studio: Studio;
@@ -23,8 +30,46 @@ export function ShowcaseWallPanel({
   const [url, setUrl] = useState("");
   const [path, setPath] = useState("");
   const [saving, setSaving] = useState(false);
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(
+    null
+  );
 
   const roomIdParam = scope === "room" && activeRoom ? activeRoom.id : null;
+
+  async function handlePickShowcaseMedia() {
+    const selected = await openDialog({
+      multiple: false,
+      title: "Select an image or GIF for Showcase",
+      filters: [
+        {
+          name: "Images & GIFs",
+          extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"],
+        },
+      ],
+    });
+    if (typeof selected !== "string" || !selected) return;
+    setError(null);
+    try {
+      const imported = await api.importShowcaseMedia(
+        studio.id,
+        selected,
+        roomIdParam
+      );
+      primeMediaCache(
+        studio.id,
+        imported.relativePath,
+        imported.dataUrl,
+        roomIdParam
+      );
+      setPath(imported.relativePath);
+      setKind("image");
+      if (!title.trim()) {
+        setTitle(imported.fileName.replace(/\.[^.]+$/, ""));
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+  }
 
   const loadShowcase = useCallback(async () => {
     setLoading(true);
@@ -170,9 +215,17 @@ export function ShowcaseWallPanel({
               type="text"
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="Optional relative path (e.g. report.md)"
+              placeholder="Optional relative path (e.g. showcase/media/shot.gif)"
               disabled={saving}
             />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={saving}
+              onClick={() => void handlePickShowcaseMedia()}
+            >
+              Pick Image / GIF
+            </button>
             <button
               type="submit"
               className="btn btn-sm btn-primary"
@@ -192,43 +245,71 @@ export function ShowcaseWallPanel({
         </div>
       ) : (
         <div className="grid-2">
-          {items.map((item) => (
-            <div key={item.id} className="showcase-card">
-              <div>
-                <div className="card-title-row">
-                  <span>{item.title}</span>
-                  <span className="actor-tag">{item.kind}</span>
+          {items.map((item) => {
+            const mediaSrc =
+              item.path && isImagePath(item.path)
+                ? item.path
+                : item.url && isImagePath(item.url)
+                  ? item.url
+                  : null;
+            return (
+              <div key={item.id} className="showcase-card">
+                <div>
+                  {mediaSrc && (
+                    <MediaThumb
+                      studioId={studio.id}
+                      roomId={item.roomId ?? roomIdParam}
+                      src={mediaSrc}
+                      alt={item.title}
+                      className="showcase-card-media"
+                      onExpand={(resolvedUrl, alt) =>
+                        setLightbox({ url: resolvedUrl, alt })
+                      }
+                    />
+                  )}
+                  <div className="card-title-row">
+                    <span>{item.title}</span>
+                    <span className="actor-tag">{item.kind}</span>
+                  </div>
+                  {item.summary && <p className="card-desc">{item.summary}</p>}
+                  {item.path && (
+                    <p className="mono-path" style={{ marginTop: 6 }}>
+                      {item.path}
+                    </p>
+                  )}
+                  {item.url && (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="canvas-card-link"
+                    >
+                      {item.url}
+                    </a>
+                  )}
                 </div>
-                {item.summary && <p className="card-desc">{item.summary}</p>}
-                {item.path && (
-                  <p className="mono-path" style={{ marginTop: 6 }}>
-                    {item.path}
-                  </p>
-                )}
-                {item.url && (
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="canvas-card-link"
+                <div className="card-foot">
+                  <span className="actor-tag">{item.author || "human"}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => void handleDelete(item.id)}
                   >
-                    {item.url}
-                  </a>
-                )}
+                    Remove
+                  </button>
+                </div>
               </div>
-              <div className="card-foot">
-                <span className="actor-tag">{item.author || "human"}</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => void handleDelete(item.id)}
-                >
-                  Remove
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
+      )}
+
+      {lightbox && (
+        <MediaLightbox
+          url={lightbox.url}
+          alt={lightbox.alt}
+          onClose={() => setLightbox(null)}
+        />
       )}
     </section>
   );

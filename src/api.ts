@@ -12,6 +12,7 @@ import {
   ChecklistDoc,
   ChecklistItem,
   CommunityManifests,
+  ImportedMedia,
   JoinSnippet,
   McpStatus,
   MorningReport,
@@ -103,6 +104,25 @@ export const api = {
 
   setActivePreset: (presetId: string) =>
     invoke<ArachneConfig>("set_active_preset", { presetId }),
+
+  saveCustomPreset: (manifest: PresetManifest) =>
+    invoke<PresetManifest>("save_custom_preset", { manifest }),
+
+  deleteCustomPreset: (presetId: string) =>
+    invoke<void>("delete_custom_preset", { presetId }),
+
+  updateWorkspacePreferences: (prefs: {
+    workspaceName?: string | null;
+    density?: string | null;
+    staleDays?: number | null;
+    accentOverride?: string | null;
+  }) =>
+    invoke<ArachneConfig>("update_workspace_preferences", {
+      workspaceName: prefs.workspaceName ?? null,
+      density: prefs.density ?? null,
+      staleDays: prefs.staleDays ?? null,
+      accentOverride: prefs.accentOverride ?? null,
+    }),
 
   listCommunityManifests: () =>
     invoke<CommunityManifests>("list_community_manifests"),
@@ -258,4 +278,33 @@ export const api = {
     invoke<ArachneConfig>("update_workspace_layout", { layout, hiddenWidgets }),
 
   seedDefaultStudios: () => invoke<SeedResult>("seed_default_studios"),
+
+  importCanvasMedia: (studioId: string, roomId: string, sourcePath: string) =>
+    invoke<ImportedMedia>("import_canvas_media", {
+      studioId,
+      roomId,
+      sourcePath,
+    }),
+
+  importShowcaseMedia: (
+    studioId: string,
+    sourcePath: string,
+    roomId: string | null = null
+  ) =>
+    invoke<ImportedMedia>("import_showcase_media", {
+      studioId,
+      roomId,
+      sourcePath,
+    }),
+
+  readWorkspaceMedia: (
+    studioId: string,
+    relativePath: string,
+    roomId: string | null = null
+  ) =>
+    invoke<string>("read_workspace_media", {
+      studioId,
+      roomId,
+      relativePath,
+    }),
 };

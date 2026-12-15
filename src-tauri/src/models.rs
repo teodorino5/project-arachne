@@ -9,6 +9,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_density() -> String {
+    "comfortable".to_string()
+}
+
+fn default_stale_days() -> i64 {
+    7
+}
+
 fn default_body() -> String {
     "hoodie".to_string()
 }
@@ -90,6 +98,12 @@ pub struct ArachneConfig {
     pub mcp_port: u16,
     #[serde(default = "default_true")]
     pub mcp_enabled: bool,
+    #[serde(default = "default_density")]
+    pub density: String,
+    #[serde(default = "default_stale_days")]
+    pub stale_days: i64,
+    #[serde(default)]
+    pub accent_override: Option<String>,
     pub last_opened_at: Option<String>,
     pub last_closed_at: Option<String>,
 }
@@ -623,6 +637,15 @@ pub struct SpiderwebGraph {
     pub stale_threshold_days: i64,
     pub nodes: Vec<SpiderwebNode>,
     pub edges: Vec<SpiderwebEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedMedia {
+    pub relative_path: String,
+    pub data_url: String,
+    pub file_name: String,
+    pub mime: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
