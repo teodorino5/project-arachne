@@ -2,19 +2,35 @@ import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import { ActivityFeed, Room, Studio, WorkspaceSnapshot } from "./types";
+import {
+  ActivityFeed,
+  Agent,
+  ApprovalItem,
+  McpStatus,
+  Room,
+  Studio,
+  WorkspaceSnapshot,
+} from "./types";
 import { TopBar } from "./components/TopBar";
 import { StudioModal } from "./components/StudioModal";
 import { RoomModal } from "./components/RoomModal";
 import { ActivityFeedPanel } from "./components/ActivityFeedPanel";
+import { ApprovalInboxDrawer } from "./components/ApprovalInboxDrawer";
+import { JoinSnippetModal } from "./components/JoinSnippetModal";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [feed, setFeed] = useState<ActivityFeed | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
   const [sinceOnly, setSinceOnly] = useState(false);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
 
   const [studioModal, setStudioModal] = useState<
     { mode: "create" } | { mode: "edit"; studio: Studio } | null
@@ -35,15 +51,39 @@ export function App() {
     }
   }, []);
 
+  const refreshAgents = useCallback(async () => {
+    try {
+      const data = await api.listAgents();
+      setAgents(data);
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const refreshApprovals = useCallback(async () => {
+    try {
+      const data = await api.listApprovals();
+      setApprovals(data);
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       setError(null);
-      const [data, feedData] = await Promise.all([
+      const [data, feedData, agentList, approvalList, status] = await Promise.all([
         api.getWorkspaceSnapshot(),
         api.getActivityFeed(sinceOnly, 100),
+        api.listAgents(),
+        api.listApprovals(),
+        api.getMcpStatus(),
       ]);
       setSnapshot(data);
       setFeed(feedData);
+      setAgents(agentList);
+      setApprovals(approvalList);
+      setMcpStatus(status);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -56,16 +96,45 @@ export function App() {
   }, [refresh]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void listen("arachne:activity", () => {
-      void refreshFeed(sinceOnly);
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      if (unlisten) unlisten();
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+
+    const register = async () => {
+      const u1 = await listen("arachne:activity", () => {
+        void refreshFeed(sinceOnly);
+      });
+      const u2 = await listen("arachne:agents", () => {
+        void refreshAgents();
+      });
+      const u3 = await listen("arachne:approvals", () => {
+        void refreshApprovals();
+      });
+      const u4 = await listen("arachne:workspace", () => {
+        void refresh();
+      });
+      if (!active) {
+        u1();
+        u2();
+        u3();
+        u4();
+        return;
+      }
+      unlisteners.push(u1, u2, u3, u4);
     };
-  }, [refreshFeed, sinceOnly]);
+
+    void register();
+
+    function onFocus() {
+      void refresh();
+    }
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onFocus);
+      for (const fn of unlisteners) fn();
+    };
+  }, [refresh, refreshAgents, refreshApprovals, refreshFeed, sinceOnly]);
 
   async function handleSwitchWorkspace() {
     const selected = await openDialog({
@@ -78,7 +147,12 @@ export function App() {
         const next = await api.switchWorkspace(selected);
         setSnapshot(next);
         setActiveStudioId(null);
-        await refreshFeed(sinceOnly);
+        await Promise.all([
+          refreshFeed(sinceOnly),
+          refreshAgents(),
+          refreshApprovals(),
+          api.getMcpStatus().then(setMcpStatus),
+        ]);
       } catch (err) {
         setError(String(err));
       }
@@ -107,10 +181,31 @@ export function App() {
     }
   }
 
+  async function handleDecideApproval(
+    approvalId: string,
+    decision: "approved" | "rejected",
+    note: string | null
+  ) {
+    await api.decideApproval(approvalId, decision, note);
+    await Promise.all([
+      refreshApprovals(),
+      refreshAgents(),
+      refreshFeed(sinceOnly),
+    ]);
+  }
+
   const studios = snapshot?.studios ?? [];
   const activeStudio =
     studios.find((s) => s.id === activeStudioId) ?? null;
   const totalRooms = studios.reduce((acc, s) => acc + s.rooms.length, 0);
+  const approvedAgents = agents.filter((a) => a.approvalStatus === "approved");
+  const pendingApprovals = approvals.filter((a) => a.status === "pending");
+  const activeStudioAgents = activeStudio
+    ? approvedAgents.filter((a) => a.studioId === activeStudio.id)
+    : [];
+  const activeStudioPending = activeStudio
+    ? pendingApprovals.filter((a) => a.studioId === activeStudio.id)
+    : [];
 
   if (loading) {
     return (
@@ -128,6 +223,8 @@ export function App() {
         studios={studios}
         activeStudioId={activeStudio?.id ?? null}
         unreadByStudio={feed?.unreadByStudio ?? {}}
+        pendingApprovalsCount={pendingApprovals.length}
+        mcpRunning={mcpStatus?.running ?? false}
         workspacePath={snapshot?.workspacePath ?? ""}
         onSelectHome={() => {
           setActiveStudioId(null);
@@ -138,6 +235,8 @@ export function App() {
           setConfirmDeleteStudio(null);
         }}
         onNewStudio={() => setStudioModal({ mode: "create" })}
+        onOpenConnect={() => setConnectOpen(true)}
+        onOpenInbox={() => setInboxOpen(true)}
         onSwitchWorkspace={() => void handleSwitchWorkspace()}
       />
 
@@ -154,10 +253,29 @@ export function App() {
                   {studios.length === 1 ? "studio" : "studios"} ·{" "}
                   <span className="num">{totalRooms}</span>{" "}
                   {totalRooms === 1 ? "room" : "rooms"} ·{" "}
+                  <span className="num">{approvedAgents.length}</span>{" "}
+                  {approvedAgents.length === 1 ? "agent" : "agents"} ·{" "}
                   <span className="mono-path">{snapshot?.workspacePath}</span>
                 </p>
               </div>
               <div className="header-actions">
+                {pendingApprovals.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-inbox-alert"
+                    onClick={() => setInboxOpen(true)}
+                  >
+                    <span className="num">{pendingApprovals.length}</span>{" "}
+                    pending in Inbox
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setConnectOpen(true)}
+                >
+                  Connect agent
+                </button>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -206,42 +324,54 @@ export function App() {
                 </div>
               ) : (
                 <div className="grid-2">
-                  {studios.map((s) => (
-                    <div key={s.id} className="studio-card">
-                      <button
-                        type="button"
-                        className="studio-card-btn"
-                        onClick={() => setActiveStudioId(s.id)}
-                      >
-                        <div className="card-title-row">
-                          <span
-                            className="studio-dot"
-                            style={{ backgroundColor: s.colour }}
-                          />
-                          <span>{s.name}</span>
-                        </div>
-                        <p className="card-desc">
-                          <span className="num">{s.rooms.length}</span>{" "}
-                          {s.rooms.length === 1 ? "room" : "rooms"}
-                        </p>
-                      </button>
+                  {studios.map((s) => {
+                    const studioAgentCount = approvedAgents.filter(
+                      (a) => a.studioId === s.id
+                    ).length;
+                    return (
+                      <div key={s.id} className="studio-card">
+                        <button
+                          type="button"
+                          className="studio-card-btn"
+                          onClick={() => setActiveStudioId(s.id)}
+                        >
+                          <div className="card-title-row">
+                            <span
+                              className="studio-dot"
+                              style={{ backgroundColor: s.colour }}
+                            />
+                            <span>{s.name}</span>
+                          </div>
+                          <p className="card-desc">
+                            <span className="num">{s.rooms.length}</span>{" "}
+                            {s.rooms.length === 1 ? "room" : "rooms"}
+                            {studioAgentCount > 0 && (
+                              <>
+                                {" "}
+                                · <span className="num">{studioAgentCount}</span>{" "}
+                                {studioAgentCount === 1 ? "agent" : "agents"}
+                              </>
+                            )}
+                          </p>
+                        </button>
 
-                      <div className="card-foot">
-                        <span className="mono-path">studios/{s.id}</span>
-                        <div className="row-actions">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() =>
-                              setStudioModal({ mode: "edit", studio: s })
-                            }
-                          >
-                            Edit
-                          </button>
+                        <div className="card-foot">
+                          <span className="mono-path">studios/{s.id}</span>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() =>
+                                setStudioModal({ mode: "edit", studio: s })
+                              }
+                            >
+                              Edit
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -266,11 +396,34 @@ export function App() {
                     studios/{activeStudio.id}
                   </span>{" "}
                   · <span className="num">{activeStudio.rooms.length}</span>{" "}
-                  {activeStudio.rooms.length === 1 ? "room" : "rooms"}
+                  {activeStudio.rooms.length === 1 ? "room" : "rooms"} ·{" "}
+                  <span className="num">{activeStudioAgents.length}</span>{" "}
+                  {activeStudioAgents.length === 1 ? "agent" : "agents"}
+                  {activeStudioPending.length > 0 && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <button
+                        type="button"
+                        className="inline-link-pill"
+                        onClick={() => setInboxOpen(true)}
+                      >
+                        <span className="num">{activeStudioPending.length}</span>{" "}
+                        pending approval
+                      </button>
+                    </>
+                  )}
                 </p>
               </div>
 
               <div className="header-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setConnectOpen(true)}
+                >
+                  Connect agent
+                </button>
                 <button
                   type="button"
                   className="btn"
@@ -347,47 +500,124 @@ export function App() {
                 </div>
               ) : (
                 <div className="grid-2">
-                  {activeStudio.rooms.map((r) => (
-                    <div key={r.id} className="room-card">
-                      <div>
-                        <div className="card-title-row">{r.name}</div>
-                        <p className="card-desc">
-                          {r.description || "No description"}
-                        </p>
-                      </div>
+                  {activeStudio.rooms.map((r) => {
+                    const roomAgents = activeStudioAgents.filter(
+                      (a) => a.roomId === r.id
+                    );
+                    return (
+                      <div key={r.id} className="room-card">
+                        <div>
+                          <div className="card-title-row">
+                            <span>{r.name}</span>
+                            {roomAgents.length > 0 && (
+                              <span className="room-agent-pill num">
+                                {roomAgents.length}{" "}
+                                {roomAgents.length === 1 ? "agent" : "agents"}
+                              </span>
+                            )}
+                          </div>
+                          <p className="card-desc">
+                            {r.description || "No description"}
+                          </p>
+                          {roomAgents.length > 0 && (
+                            <div className="room-agent-list">
+                              {roomAgents.map((a) => (
+                                <span
+                                  key={a.id}
+                                  className="agent-chip"
+                                  title={a.statusLine || a.role}
+                                >
+                                  <span
+                                    className="studio-dot"
+                                    style={{
+                                      backgroundColor: a.visualSpec.primaryColour,
+                                    }}
+                                  />
+                                  <span>{a.name}</span>
+                                  <span className="agent-state-tag">{a.state}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
 
-                      <div className="card-foot">
-                        <span className="mono-path">rooms/{r.id}</span>
-                        <div className="row-actions">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() =>
-                              setRoomModal({
-                                mode: "edit",
-                                studioId: activeStudio.id,
-                                room: r,
-                              })
-                            }
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() =>
-                              void handleDeleteRoom(activeStudio.id, r.id)
-                            }
-                          >
-                            Delete
-                          </button>
+                        <div className="card-foot">
+                          <span className="mono-path">rooms/{r.id}</span>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() =>
+                                setRoomModal({
+                                  mode: "edit",
+                                  studioId: activeStudio.id,
+                                  room: r,
+                                })
+                              }
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() =>
+                                void handleDeleteRoom(activeStudio.id, r.id)
+                              }
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {activeStudioAgents.length > 0 && (
+              <section>
+                <div className="section-header">
+                  <h2 className="section-title">Assigned agents</h2>
+                  <span className="section-meta num">
+                    {activeStudioAgents.length}
+                  </span>
+                </div>
+                <div className="agent-summary-strip">
+                  {activeStudioAgents.map((a) => (
+                    <div key={a.id} className="agent-summary-card">
+                      <div
+                        className="agent-visual-badge"
+                        style={{
+                          backgroundColor: a.visualSpec.primaryColour,
+                          borderColor: a.visualSpec.secondaryColour,
+                        }}
+                      >
+                        <span>
+                          {a.name
+                            .split(/\s+/)
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .map((p) => p[0]?.toUpperCase() ?? "")
+                            .join("")}
+                        </span>
+                      </div>
+                      <div className="agent-summary-body">
+                        <div className="agent-summary-head">
+                          <span className="agent-summary-name">{a.name}</span>
+                          <span className="agent-state-tag">{a.state}</span>
+                          <span className="actor-tag">{a.clientType}</span>
+                        </div>
+                        <div className="agent-summary-sub">
+                          {a.statusLine || a.role}
+                          {a.roomId ? ` · rooms/${a.roomId}` : ""}
                         </div>
                       </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
           </>
         )}
       </main>
@@ -426,6 +656,25 @@ export function App() {
             }
             await refresh();
           }}
+        />
+      )}
+
+      {inboxOpen && (
+        <ApprovalInboxDrawer
+          approvals={approvals}
+          agents={agents}
+          studios={studios}
+          onDecide={handleDecideApproval}
+          onClose={() => setInboxOpen(false)}
+        />
+      )}
+
+      {connectOpen && (
+        <JoinSnippetModal
+          studios={studios}
+          initialStudioId={activeStudio?.id ?? null}
+          mcpStatus={mcpStatus}
+          onClose={() => setConnectOpen(false)}
         />
       )}
     </div>

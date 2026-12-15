@@ -1,0 +1,794 @@
+use crate::models::{
+    CanvasBoard, CanvasCard, ChecklistDoc, ChecklistItem, NoteDocument, NoteSummary, ShowcaseIndex,
+    ShowcaseItem, Studio,
+};
+use crate::workspace::{
+    now_iso, read_json, read_room, read_studio, slugify, validate_id, workspace_write_lock,
+    write_json_atomic, write_text_atomic,
+};
+use chrono::{DateTime, Utc};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_id(prefix: &str) -> String {
+    let ns = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{ns}-{seq}")
+}
+
+pub fn validate_note_filename(filename: &str) -> Result<String, String> {
+    let trimmed = filename.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+    {
+        return Err(format!("Invalid note filename: '{filename}'"));
+    }
+    if !trimmed.ends_with(".md") || trimmed.len() <= 3 {
+        return Err(format!(
+            "Note filename must end with .md and have a non-empty name: '{filename}'"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_showcase_rel_path(rel: &str) -> Result<PathBuf, String> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty() || trimmed.contains('\\') || trimmed.contains('\0') {
+        return Err(format!("Invalid artifact path: '{rel}'"));
+    }
+    let p = Path::new(trimmed);
+    let mut clean = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                if s.starts_with('.') {
+                    return Err(format!("Hidden path segment not allowed: '{rel}'"));
+                }
+                clean.push(seg);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Path traversal not allowed: '{rel}'"));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(format!("Invalid artifact path: '{rel}'"));
+    }
+    Ok(clean)
+}
+
+fn note_modified_iso(path: &Path) -> String {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map(|t| DateTime::<Utc>::from(t).to_rfc3339())
+        .unwrap_or_else(|_| now_iso())
+}
+
+fn collect_notes_in_dir(
+    dir: &Path,
+    scope: &str,
+    studio_id: &str,
+    room_id: Option<&str>,
+    out: &mut Vec<NoteSummary>,
+) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir).map_err(|e| format!("Failed to list notes dir: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.ends_with(".md") && !name.starts_with('.') {
+                    let bytes = fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0);
+                    out.push(NoteSummary {
+                        filename: name.to_string(),
+                        scope: scope.to_string(),
+                        studio_id: studio_id.to_string(),
+                        room_id: room_id.map(|r| r.to_string()),
+                        bytes,
+                        updated_at: note_modified_iso(&path),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn list_notes(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    scope: Option<&str>,
+) -> Result<Vec<NoteSummary>, String> {
+    let _ = read_studio(root, studio_id)?;
+    if let Some(rid) = room_id {
+        let _ = read_room(root, studio_id, rid)?;
+    }
+
+    let eff_scope = match scope {
+        Some("brain") => "brain",
+        Some("room") => {
+            if room_id.is_none() {
+                return Err("room_id is required when scope is 'room'".to_string());
+            }
+            "room"
+        }
+        Some("all") => "all",
+        Some(other) => return Err(format!("Invalid notes scope: '{other}'")),
+        None => {
+            if room_id.is_some() {
+                "room"
+            } else {
+                "brain"
+            }
+        }
+    };
+
+    let studio_dir = root.join("studios").join(studio_id);
+    let mut notes = Vec::new();
+    if eff_scope == "brain" || eff_scope == "all" {
+        collect_notes_in_dir(&studio_dir.join("brain"), "brain", studio_id, None, &mut notes)?;
+    }
+    if eff_scope == "room" || eff_scope == "all" {
+        if let Some(rid) = room_id {
+            let room_notes_dir = studio_dir.join("rooms").join(rid).join("notes");
+            collect_notes_in_dir(&room_notes_dir, "room", studio_id, Some(rid), &mut notes)?;
+        } else if eff_scope == "all" {
+            let rooms_dir = studio_dir.join("rooms");
+            if rooms_dir.exists() {
+                if let Ok(entries) = fs::read_dir(&rooms_dir) {
+                    for entry in entries.flatten() {
+                        let rpath = entry.path();
+                        if rpath.is_dir() && rpath.join("room.json").exists() {
+                            if let Some(rid) = rpath.file_name().and_then(|s| s.to_str()) {
+                                collect_notes_in_dir(
+                                    &rpath.join("notes"),
+                                    "room",
+                                    studio_id,
+                                    Some(rid),
+                                    &mut notes,
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    notes.sort_by(|a, b| {
+        a.scope
+            .cmp(&b.scope)
+            .then(a.room_id.cmp(&b.room_id))
+            .then(a.filename.cmp(&b.filename))
+    });
+    Ok(notes)
+}
+
+fn resolve_note_location(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    scope: Option<&str>,
+    filename: &str,
+) -> Result<(PathBuf, String, Option<String>, String), String> {
+    let _ = read_studio(root, studio_id)?;
+    let clean_name = validate_note_filename(filename)?;
+
+    let resolved_scope = match scope {
+        Some("brain") => "brain",
+        Some("room") => {
+            if room_id.is_none() {
+                return Err("room_id is required when scope is 'room'".to_string());
+            }
+            "room"
+        }
+        Some(other) if other != "all" => return Err(format!("Invalid note scope: '{other}'")),
+        _ => {
+            if room_id.is_some() {
+                "room"
+            } else {
+                "brain"
+            }
+        }
+    };
+
+    let studio_dir = root.join("studios").join(studio_id);
+    if resolved_scope == "room" {
+        let rid = room_id.ok_or_else(|| "room_id is required for room scope".to_string())?;
+        let _ = read_room(root, studio_id, rid)?;
+        let path = studio_dir
+            .join("rooms")
+            .join(rid)
+            .join("notes")
+            .join(&clean_name);
+        Ok((path, "room".to_string(), Some(rid.to_string()), clean_name))
+    } else {
+        let path = studio_dir.join("brain").join(&clean_name);
+        Ok((path, "brain".to_string(), None, clean_name))
+    }
+}
+
+pub fn read_note(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    scope: Option<&str>,
+    filename: &str,
+) -> Result<NoteDocument, String> {
+    let (path, resolved_scope, resolved_room, clean_name) =
+        resolve_note_location(root, studio_id, room_id, scope, filename)?;
+    if !path.exists() {
+        return Err(format!("Note '{clean_name}' not found in {resolved_scope}"));
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read note '{clean_name}': {e}"))?;
+    let bytes = content.len();
+    Ok(NoteDocument {
+        filename: clean_name,
+        scope: resolved_scope,
+        studio_id: studio_id.to_string(),
+        room_id: resolved_room,
+        content,
+        bytes,
+        updated_at: note_modified_iso(&path),
+    })
+}
+
+pub fn write_note(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    scope: Option<&str>,
+    filename: &str,
+    content: &str,
+) -> Result<NoteDocument, String> {
+    let (path, resolved_scope, resolved_room, clean_name) =
+        resolve_note_location(root, studio_id, room_id, scope, filename)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    write_text_atomic(&path, content)?;
+    Ok(NoteDocument {
+        filename: clean_name,
+        scope: resolved_scope,
+        studio_id: studio_id.to_string(),
+        room_id: resolved_room,
+        content: content.to_string(),
+        bytes: content.len(),
+        updated_at: note_modified_iso(&path),
+    })
+}
+
+pub fn delete_note(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    filename: &str,
+) -> Result<(), String> {
+    let (path, resolved_scope, _, clean_name) =
+        resolve_note_location(root, studio_id, room_id, None, filename)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !path.exists() {
+        return Err(format!("Note '{clean_name}' not found in {resolved_scope}"));
+    }
+    fs::remove_file(&path).map_err(|e| format!("Failed to delete note '{clean_name}': {e}"))
+}
+
+fn canvas_file_path(root: &Path, studio_id: &str, room_id: &str) -> Result<PathBuf, String> {
+    let _ = read_room(root, studio_id, room_id)?;
+    Ok(root
+        .join("studios")
+        .join(studio_id)
+        .join("rooms")
+        .join(room_id)
+        .join("canvas.json"))
+}
+
+pub fn get_canvas(root: &Path, studio_id: &str, room_id: &str) -> Result<CanvasBoard, String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    if !path.exists() {
+        return Ok(CanvasBoard::default());
+    }
+    read_json(&path)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pin_canvas_card(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    card_type: &str,
+    title: Option<String>,
+    text: Option<String>,
+    image: Option<String>,
+    link: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    colour: Option<String>,
+    author: String,
+) -> Result<CanvasCard, String> {
+    if !matches!(card_type, "text" | "image" | "link") {
+        return Err(format!(
+            "Invalid canvas card type '{card_type}' (expected text, image, or link)"
+        ));
+    }
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut board: CanvasBoard = if path.exists() {
+        read_json(&path)?
+    } else {
+        CanvasBoard::default()
+    };
+
+    let n = board.cards.len();
+    let calc_x = x.unwrap_or_else(|| 40.0 + ((n % 4) as f64) * 240.0);
+    let calc_y = y.unwrap_or_else(|| 40.0 + ((n / 4) as f64) * 160.0);
+    let ts = now_iso();
+    let card = CanvasCard {
+        id: next_id("crd"),
+        card_type: card_type.to_string(),
+        title: title.unwrap_or_default(),
+        text,
+        image,
+        link,
+        x: calc_x,
+        y: calc_y,
+        width: 220.0,
+        height: 140.0,
+        colour: colour
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "#ffffff".to_string()),
+        author,
+        created_at: ts.clone(),
+        updated_at: ts,
+    };
+    board.cards.push(card.clone());
+    write_json_atomic(&path, &board)?;
+    Ok(card)
+}
+
+pub fn upsert_canvas_card(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    mut card: CanvasCard,
+) -> Result<CanvasCard, String> {
+    if !matches!(card.card_type.as_str(), "text" | "image" | "link") {
+        return Err(format!("Invalid canvas card type '{}'", card.card_type));
+    }
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut board: CanvasBoard = if path.exists() {
+        read_json(&path)?
+    } else {
+        CanvasBoard::default()
+    };
+
+    let ts = now_iso();
+    if card.id.trim().is_empty() {
+        card.id = next_id("crd");
+    }
+    card.updated_at = ts.clone();
+    if let Some(existing) = board.cards.iter_mut().find(|c| c.id == card.id) {
+        if card.created_at.is_empty() {
+            card.created_at = existing.created_at.clone();
+        }
+        *existing = card.clone();
+    } else {
+        if card.created_at.is_empty() {
+            card.created_at = ts;
+        }
+        board.cards.push(card.clone());
+    }
+    write_json_atomic(&path, &board)?;
+    Ok(card)
+}
+
+pub fn delete_canvas_card(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    card_id: &str,
+) -> Result<(), String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !path.exists() {
+        return Err(format!("Canvas card '{card_id}' not found"));
+    }
+    let mut board: CanvasBoard = read_json(&path)?;
+    let before = board.cards.len();
+    board.cards.retain(|c| c.id != card_id);
+    if board.cards.len() == before {
+        return Err(format!("Canvas card '{card_id}' not found"));
+    }
+    write_json_atomic(&path, &board)
+}
+
+fn showcase_dir_path(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+) -> Result<PathBuf, String> {
+    let _ = read_studio(root, studio_id)?;
+    if let Some(rid) = room_id {
+        let _ = read_room(root, studio_id, rid)?;
+        Ok(root
+            .join("studios")
+            .join(studio_id)
+            .join("rooms")
+            .join(rid)
+            .join("showcase"))
+    } else {
+        Ok(root.join("studios").join(studio_id).join("showcase"))
+    }
+}
+
+pub fn get_showcase(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+) -> Result<ShowcaseIndex, String> {
+    let dir = showcase_dir_path(root, studio_id, room_id)?;
+    let index_path = dir.join("showcase.json");
+    if !index_path.exists() {
+        return Ok(ShowcaseIndex::default());
+    }
+    read_json(&index_path)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pin_showcase_item(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    title: String,
+    kind: String,
+    summary: String,
+    path: Option<String>,
+    url: Option<String>,
+    artifact_content: Option<String>,
+    author: String,
+) -> Result<ShowcaseItem, String> {
+    let clean_title = title.trim().to_string();
+    if clean_title.is_empty() {
+        return Err("Showcase title cannot be empty".to_string());
+    }
+    if !matches!(kind.as_str(), "markdown" | "image" | "link" | "artifact") {
+        return Err(format!(
+            "Invalid showcase kind '{kind}' (expected markdown, image, link, or artifact)"
+        ));
+    }
+
+    let dir = showcase_dir_path(root, studio_id, room_id)?;
+    let index_path = dir.join("showcase.json");
+
+    let mut validated_rel: Option<PathBuf> = match path.as_deref() {
+        Some(p) if !p.trim().is_empty() => Some(validate_showcase_rel_path(p)?),
+        _ => None,
+    };
+
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create showcase dir: {e}"))?;
+
+    if let Some(content) = artifact_content {
+        let rel = match validated_rel {
+            Some(r) => r,
+            None => {
+                let ext = if kind == "markdown" { "md" } else { "txt" };
+                let slug = slugify(&clean_title);
+                PathBuf::from(format!("{slug}-{}.{ext}", Utc::now().timestamp()))
+            }
+        };
+        let target = dir.join(&rel);
+        write_text_atomic(&target, &content)?;
+        validated_rel = Some(rel);
+    }
+
+    let mut index: ShowcaseIndex = if index_path.exists() {
+        read_json(&index_path)?
+    } else {
+        ShowcaseIndex::default()
+    };
+
+    let item = ShowcaseItem {
+        id: next_id("shw"),
+        title: clean_title,
+        kind,
+        summary,
+        path: validated_rel.map(|p| p.to_string_lossy().to_string()),
+        url: url.filter(|u| !u.trim().is_empty()),
+        author,
+        pinned_at: now_iso(),
+        studio_id: studio_id.to_string(),
+        room_id: room_id.map(|r| r.to_string()),
+    };
+
+    index.items.push(item.clone());
+    write_json_atomic(&index_path, &index)?;
+    Ok(item)
+}
+
+pub fn delete_showcase_item(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+    item_id: &str,
+) -> Result<(), String> {
+    let dir = showcase_dir_path(root, studio_id, room_id)?;
+    let index_path = dir.join("showcase.json");
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !index_path.exists() {
+        return Err(format!("Showcase item '{item_id}' not found"));
+    }
+    let mut index: ShowcaseIndex = read_json(&index_path)?;
+    let before = index.items.len();
+    index.items.retain(|i| i.id != item_id);
+    if index.items.len() == before {
+        return Err(format!("Showcase item '{item_id}' not found"));
+    }
+    write_json_atomic(&index_path, &index)
+}
+
+fn reconcile_checklist_doc(studio: &Studio, doc: &mut ChecklistDoc) -> bool {
+    let mut changed = false;
+    for q in &studio.checklist_questions {
+        let trimmed = q.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let exists = doc
+            .items
+            .iter()
+            .any(|item| item.question.trim().eq_ignore_ascii_case(trimmed));
+        if !exists {
+            doc.items.push(ChecklistItem {
+                id: next_id("chk"),
+                question: trimmed.to_string(),
+                answer: String::new(),
+                status: "open".to_string(),
+                updated_by: "system".to_string(),
+                updated_at: now_iso(),
+            });
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn get_checklist(root: &Path, studio_id: &str) -> Result<ChecklistDoc, String> {
+    validate_id(studio_id)?;
+    let studio = read_studio(root, studio_id)?;
+    let checklist_path = root.join("studios").join(studio_id).join("checklist.json");
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut doc: ChecklistDoc = if checklist_path.exists() {
+        read_json(&checklist_path)?
+    } else {
+        ChecklistDoc::default()
+    };
+    let changed = reconcile_checklist_doc(&studio, &mut doc);
+    if changed || !checklist_path.exists() {
+        write_json_atomic(&checklist_path, &doc)?;
+    }
+    Ok(doc)
+}
+
+pub fn answer_checklist_item(
+    root: &Path,
+    studio_id: &str,
+    question_id: Option<&str>,
+    question: Option<&str>,
+    answer: &str,
+    status: Option<&str>,
+    updated_by: &str,
+) -> Result<ChecklistItem, String> {
+    validate_id(studio_id)?;
+    let eff_status = status.unwrap_or("answered");
+    if !matches!(eff_status, "open" | "answered" | "needs-review") {
+        return Err(format!(
+            "Invalid checklist status '{eff_status}' (expected open, answered, or needs-review)"
+        ));
+    }
+
+    let studio = read_studio(root, studio_id)?;
+    let checklist_path = root.join("studios").join(studio_id).join("checklist.json");
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut doc: ChecklistDoc = if checklist_path.exists() {
+        read_json(&checklist_path)?
+    } else {
+        ChecklistDoc::default()
+    };
+    reconcile_checklist_doc(&studio, &mut doc);
+
+    let idx = if let Some(qid) = question_id.map(str::trim).filter(|s| !s.is_empty()) {
+        doc.items.iter().position(|item| item.id == qid)
+    } else if let Some(qtext) = question.map(str::trim).filter(|s| !s.is_empty()) {
+        doc.items
+            .iter()
+            .position(|item| item.question.trim().eq_ignore_ascii_case(qtext))
+    } else {
+        return Err("Either question_id or question must be provided".to_string());
+    };
+
+    let item = match idx {
+        Some(i) => &mut doc.items[i],
+        None => return Err("Checklist item not found".to_string()),
+    };
+
+    item.answer = answer.to_string();
+    item.status = eff_status.to_string();
+    item.updated_by = updated_by.to_string();
+    item.updated_at = now_iso();
+    let updated = item.clone();
+
+    write_json_atomic(&checklist_path, &doc)?;
+    Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{create_room, create_studio, ensure_workspace_initialized};
+
+    #[test]
+    fn notes_path_validation_and_crud() {
+        assert!(validate_note_filename("plan.md").is_ok());
+        assert!(validate_note_filename("../secret.md").is_err());
+        assert!(validate_note_filename("sub/plan.md").is_err());
+        assert!(validate_note_filename("sub\\plan.md").is_err());
+        assert!(validate_note_filename(".hidden.md").is_err());
+        assert!(validate_note_filename("plan.txt").is_err());
+        assert!(validate_note_filename(".md").is_err());
+        assert!(validate_showcase_rel_path("../escape.txt").is_err());
+        assert!(validate_showcase_rel_path("/abs/path.png").is_err());
+        assert!(validate_showcase_rel_path("sub/artifact.md").is_ok());
+
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-content-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        ensure_workspace_initialized(&tmp).unwrap();
+        let st = create_studio(&tmp, "KDP".into(), "book".into(), "#247b50".into()).unwrap();
+        let rm = create_room(&tmp, st.studio.id.clone(), "QA".into(), "QA room".into()).unwrap();
+
+        let n1 = write_note(&tmp, &st.studio.id, None, Some("brain"), "strategy.md", "# Strategy")
+            .unwrap();
+        assert_eq!(n1.scope, "brain");
+        let n2 = write_note(
+            &tmp,
+            &st.studio.id,
+            Some(&rm.id),
+            Some("room"),
+            "notes.md",
+            "## Room notes",
+        )
+        .unwrap();
+        assert_eq!(n2.scope, "room");
+
+        let all = list_notes(&tmp, &st.studio.id, Some(&rm.id), Some("all")).unwrap();
+        assert_eq!(all.len(), 2);
+        let loaded = read_note(&tmp, &st.studio.id, None, Some("brain"), "strategy.md").unwrap();
+        assert_eq!(loaded.content, "# Strategy");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn canvas_stagger_showcase_and_checklist_reconcile() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-content-2-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        ensure_workspace_initialized(&tmp).unwrap();
+        let st = create_studio(&tmp, "Roblox".into(), "gamepad".into(), "#2563eb".into()).unwrap();
+        let rm = create_room(&tmp, st.studio.id.clone(), "Engineering".into(), "".into()).unwrap();
+
+        // Canvas auto-staggering
+        let c1 = pin_canvas_card(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            "text",
+            Some("Card 1".into()),
+            Some("Body".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            "agent:bot".into(),
+        )
+        .unwrap();
+        let c2 = pin_canvas_card(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            "link",
+            Some("Card 2".into()),
+            None,
+            None,
+            Some("https://example.com".into()),
+            None,
+            None,
+            None,
+            "agent:bot".into(),
+        )
+        .unwrap();
+        assert_eq!((c1.x, c1.y), (40.0, 40.0));
+        assert_eq!((c2.x, c2.y), (280.0, 40.0));
+
+        // Showcase artifact write
+        let sh = pin_showcase_item(
+            &tmp,
+            &st.studio.id,
+            Some(&rm.id),
+            "Spec Artifact".into(),
+            "markdown".into(),
+            "Summary".into(),
+            Some("spec.md".into()),
+            None,
+            Some("# Artifact Body".into()),
+            "agent:bot".into(),
+        )
+        .unwrap();
+        assert_eq!(sh.path.as_deref(), Some("spec.md"));
+        assert!(tmp
+            .join("studios/roblox/rooms/engineering/showcase/spec.md")
+            .exists());
+
+        // Checklist lazy reconciliation
+        let studio_path = tmp.join("studios/roblox/studio.json");
+        let mut studio_obj: Studio = read_json(&studio_path).unwrap();
+        studio_obj.checklist_questions = vec!["Is D1 retention tested?".into()];
+        write_json_atomic(&studio_path, &studio_obj).unwrap();
+
+        let doc = get_checklist(&tmp, &st.studio.id).unwrap();
+        assert_eq!(doc.items.len(), 1);
+        assert_eq!(doc.items[0].status, "open");
+
+        let answered = answer_checklist_item(
+            &tmp,
+            &st.studio.id,
+            Some(&doc.items[0].id),
+            None,
+            "Yes, verified in studio playtest.",
+            Some("answered"),
+            "agent:bot",
+        )
+        .unwrap();
+        assert_eq!(answered.status, "answered");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

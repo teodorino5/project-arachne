@@ -4,10 +4,14 @@ interface TopBarProps {
   studios: Studio[];
   activeStudioId: string | null;
   unreadByStudio: Record<string, number>;
+  pendingApprovalsCount: number;
+  mcpRunning: boolean;
   workspacePath: string;
   onSelectHome: () => void;
   onSelectStudio: (id: string) => void;
   onNewStudio: () => void;
+  onOpenConnect: () => void;
+  onOpenInbox: () => void;
   onSwitchWorkspace: () => void;
 }
 
@@ -21,10 +25,14 @@ export function TopBar({
   studios,
   activeStudioId,
   unreadByStudio,
+  pendingApprovalsCount,
+  mcpRunning,
   workspacePath,
   onSelectHome,
   onSelectStudio,
   onNewStudio,
+  onOpenConnect,
+  onOpenInbox,
   onSwitchWorkspace,
 }: TopBarProps) {
   return (
@@ -107,6 +115,31 @@ export function TopBar({
       </nav>
 
       <div className="topbar-right">
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onOpenConnect}
+          title="Connect Claude or MCP agent"
+        >
+          <span
+            className={`status-dot ${mcpRunning ? "online" : "offline"}`}
+            aria-hidden="true"
+          />
+          <span>Connect Agent</span>
+        </button>
+
+        <button
+          type="button"
+          className={`btn btn-sm ${pendingApprovalsCount > 0 ? "btn-inbox-alert" : ""}`}
+          onClick={onOpenInbox}
+          title="Approval Inbox"
+        >
+          <span>Inbox</span>
+          {pendingApprovalsCount > 0 && (
+            <span className="inbox-badge num">{pendingApprovalsCount}</span>
+          )}
+        </button>
+
         <button
           type="button"
           className="btn btn-sm workspace-pill"

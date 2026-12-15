@@ -1,5 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ActivityEvent, ActivityFeed, Room, Studio, WorkspaceSnapshot } from "./types";
+import {
+  ActivityEvent,
+  ActivityFeed,
+  Agent,
+  ApprovalItem,
+  JoinSnippet,
+  McpStatus,
+  Room,
+  Studio,
+  WorkspaceSnapshot,
+} from "./types";
 
 export const api = {
   getWorkspaceSnapshot: () => invoke<WorkspaceSnapshot>("get_workspace_snapshot"),
@@ -38,4 +48,38 @@ export const api = {
     studioId: string | null = null,
     roomId: string | null = null
   ) => invoke<ActivityEvent>("log_human_note", { studioId, roomId, summary }),
+
+  getMcpStatus: () => invoke<McpStatus>("get_mcp_status"),
+
+  getJoinSnippet: (studioId: string | null = null, roomId: string | null = null) =>
+    invoke<JoinSnippet>("get_join_snippet", { studioId, roomId }),
+
+  listAgents: () => invoke<Agent[]>("list_agents"),
+
+  listApprovals: () => invoke<ApprovalItem[]>("list_approvals"),
+
+  decideApproval: (
+    approvalId: string,
+    decision: "approved" | "rejected",
+    note: string | null = null
+  ) => invoke<ApprovalItem>("decide_approval", { approvalId, decision, note }),
+
+  updateAgentAssignment: (
+    agentId: string,
+    options: {
+      studioId?: string | null;
+      roomId?: string | null;
+      state?: string | null;
+      statusLine?: string | null;
+    }
+  ) =>
+    invoke<Agent>("update_agent_assignment", {
+      agentId,
+      studioId: options.studioId ?? null,
+      roomId: options.roomId ?? null,
+      state: options.state ?? null,
+      statusLine: options.statusLine ?? null,
+    }),
+
+  removeAgent: (agentId: string) => invoke<void>("remove_agent", { agentId }),
 };

@@ -1,10 +1,22 @@
-use crate::models::{AppSettings, ArachneConfig, Room, Studio, StudioWithRooms, WorkspaceSnapshot};
+use crate::models::{
+    AppSettings, ApprovalsDoc, ArachneConfig, Room, Studio, StudioWithRooms, WorkspaceSnapshot,
+};
 use chrono::Utc;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
-fn now_iso() -> String {
+static WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub fn workspace_write_lock() -> &'static Mutex<()> {
+    WRITE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+pub fn now_iso() -> String {
     Utc::now().to_rfc3339()
 }
 
@@ -55,14 +67,45 @@ fn unique_slug(parent: &Path, base_name: &str) -> String {
     }
 }
 
-fn write_json_pretty<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let body = serde_json::to_string_pretty(value)
-        .map_err(|e| format!("Failed to serialize {}: {e}", path.display()))?;
-    fs::write(path, format!("{body}\n"))
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+pub fn write_text_atomic(path: &Path, text: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Invalid path (no parent): {}", path.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Failed to create parent dir {}: {e}", parent.display()))?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let pid = std::process::id();
+    let ns = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{pid}.{ns}.{seq}"));
+
+    {
+        let mut f = fs::File::create(&tmp_path)
+            .map_err(|e| format!("Failed to create temp file {}: {e}", tmp_path.display()))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| format!("Failed to write temp file {}: {e}", tmp_path.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("Failed to sync temp file {}: {e}", tmp_path.display()))?;
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to rename into {}: {e}", path.display()));
+    }
+    Ok(())
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+pub fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let body = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("Failed to serialize {}: {e}", path.display()))?;
+    write_text_atomic(path, &format!("{body}\n"))
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let raw =
         fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     serde_json::from_str(&raw).map_err(|e| format!("Failed to parse {}: {e}", path.display()))
@@ -97,15 +140,23 @@ pub fn load_saved_workspace_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn save_workspace_path(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     let file = settings_file(app)?;
     let settings = AppSettings {
         workspace_path: Some(path.to_string_lossy().to_string()),
     };
-    write_json_pretty(&file, &settings)
+    write_json_atomic(&file, &settings)
 }
 
 pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Option<String>), String> {
-    fs::create_dir_all(root).map_err(|e| format!("Failed to create workspace {}: {e}", root.display()))?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+
+    fs::create_dir_all(root)
+        .map_err(|e| format!("Failed to create workspace {}: {e}", root.display()))?;
     for sub in ["studios", "agents", "skills", "themes", "presets"] {
         fs::create_dir_all(root.join(sub))
             .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
@@ -117,12 +168,23 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Optio
             .map_err(|e| format!("Failed to create activity.log.jsonl: {e}"))?;
     }
 
+    let approvals_path = root.join("approvals.json");
+    if !approvals_path.exists() {
+        write_json_atomic(&approvals_path, &ApprovalsDoc::default())?;
+    }
+
     let config_path = root.join("arachne.json");
     if config_path.exists() {
         let mut cfg: ArachneConfig = read_json(&config_path)?;
-        let since = cfg.last_closed_at.clone().or_else(|| cfg.last_opened_at.clone());
+        let since = cfg
+            .last_closed_at
+            .clone()
+            .or_else(|| cfg.last_opened_at.clone());
         cfg.last_opened_at = Some(now_iso());
-        write_json_pretty(&config_path, &cfg)?;
+        if cfg.mcp_port == 0 {
+            cfg.mcp_port = 43110;
+        }
+        write_json_atomic(&config_path, &cfg)?;
         Ok((cfg, since))
     } else {
         let workspace_name = root
@@ -135,16 +197,34 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Optio
             version: 1,
             workspace_name,
             preset: "pixel-office".to_string(),
-            layout: vec!["since-you-were-gone".to_string(), "studios-overview".to_string()],
+            layout: vec![
+                "since-you-were-gone".to_string(),
+                "studios-overview".to_string(),
+            ],
+            hidden_widgets: Vec::new(),
+            mcp_port: 43110,
+            mcp_enabled: true,
             last_opened_at: Some(now_iso()),
             last_closed_at: None,
         };
-        write_json_pretty(&config_path, &cfg)?;
+        write_json_atomic(&config_path, &cfg)?;
         Ok((cfg, None))
     }
 }
 
+pub fn read_config(root: &Path) -> Result<ArachneConfig, String> {
+    let config_path = root.join("arachne.json");
+    if config_path.exists() {
+        read_json(&config_path)
+    } else {
+        Ok(ensure_workspace_initialized(root)?.0)
+    }
+}
+
 pub fn record_last_closed(root: &Path) -> Result<String, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     let config_path = root.join("arachne.json");
     if !config_path.exists() {
         return Ok(now_iso());
@@ -152,8 +232,34 @@ pub fn record_last_closed(root: &Path) -> Result<String, String> {
     let mut cfg: ArachneConfig = read_json(&config_path)?;
     let ts = now_iso();
     cfg.last_closed_at = Some(ts.clone());
-    write_json_pretty(&config_path, &cfg)?;
+    write_json_atomic(&config_path, &cfg)?;
     Ok(ts)
+}
+
+pub fn read_studio(root: &Path, studio_id: &str) -> Result<Studio, String> {
+    validate_id(studio_id)?;
+    let path = root.join("studios").join(studio_id).join("studio.json");
+    if !path.exists() {
+        return Err(format!("Studio '{studio_id}' does not exist"));
+    }
+    read_json(&path)
+}
+
+pub fn read_room(root: &Path, studio_id: &str, room_id: &str) -> Result<Room, String> {
+    validate_id(studio_id)?;
+    validate_id(room_id)?;
+    let path = root
+        .join("studios")
+        .join(studio_id)
+        .join("rooms")
+        .join(room_id)
+        .join("room.json");
+    if !path.exists() {
+        return Err(format!(
+            "Room '{room_id}' does not exist in studio '{studio_id}'"
+        ));
+    }
+    read_json(&path)
 }
 
 fn read_rooms(studio_dir: &Path) -> Result<Vec<Room>, String> {
@@ -180,12 +286,7 @@ fn read_rooms(studio_dir: &Path) -> Result<Vec<Room>, String> {
 }
 
 pub fn read_workspace_snapshot(root: &Path) -> Result<WorkspaceSnapshot, String> {
-    let config_path = root.join("arachne.json");
-    let config: ArachneConfig = if config_path.exists() {
-        read_json(&config_path)?
-    } else {
-        ensure_workspace_initialized(root)?.0
-    };
+    let config = read_config(root)?;
 
     let studios_dir = root.join("studios");
     let mut studios = Vec::new();
@@ -225,6 +326,9 @@ pub fn create_studio(
     icon: String,
     colour: String,
 ) -> Result<StudioWithRooms, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
         return Err("Studio name cannot be empty".to_string());
@@ -239,7 +343,7 @@ pub fn create_studio(
         fs::create_dir_all(studio_dir.join(sub))
             .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
     }
-    write_json_pretty(
+    write_json_atomic(
         &studio_dir.join("showcase").join("showcase.json"),
         &serde_json::json!({ "items": [] }),
     )?;
@@ -263,7 +367,7 @@ pub fn create_studio(
         created_at: ts.clone(),
         updated_at: ts,
     };
-    write_json_pretty(&studio_dir.join("studio.json"), &studio)?;
+    write_json_atomic(&studio_dir.join("studio.json"), &studio)?;
 
     Ok(StudioWithRooms {
         studio,
@@ -278,6 +382,9 @@ pub fn update_studio(
     icon: String,
     colour: String,
 ) -> Result<Studio, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     validate_id(&id)?;
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
@@ -293,11 +400,14 @@ pub fn update_studio(
         studio.colour = colour.trim().to_string();
     }
     studio.updated_at = now_iso();
-    write_json_pretty(&studio_file, &studio)?;
+    write_json_atomic(&studio_file, &studio)?;
     Ok(studio)
 }
 
 pub fn delete_studio(root: &Path, id: String) -> Result<(), String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     validate_id(&id)?;
     let studio_dir = root.join("studios").join(&id);
     if !studio_dir.exists() {
@@ -312,6 +422,9 @@ pub fn create_room(
     name: String,
     description: String,
 ) -> Result<Room, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     validate_id(&studio_id)?;
     let clean_name = name.trim().to_string();
     if clean_name.is_empty() {
@@ -331,7 +444,14 @@ pub fn create_room(
         fs::create_dir_all(room_dir.join(sub))
             .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
     }
-    write_json_pretty(&room_dir.join("canvas.json"), &serde_json::json!({ "cards": [] }))?;
+    write_json_atomic(
+        &room_dir.join("canvas.json"),
+        &serde_json::json!({ "cards": [] }),
+    )?;
+    write_json_atomic(
+        &room_dir.join("showcase").join("showcase.json"),
+        &serde_json::json!({ "items": [] }),
+    )?;
 
     let ts = now_iso();
     let room = Room {
@@ -342,7 +462,7 @@ pub fn create_room(
         created_at: ts.clone(),
         updated_at: ts,
     };
-    write_json_pretty(&room_dir.join("room.json"), &room)?;
+    write_json_atomic(&room_dir.join("room.json"), &room)?;
     Ok(room)
 }
 
@@ -353,6 +473,9 @@ pub fn update_room(
     name: String,
     description: String,
 ) -> Result<Room, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     validate_id(&studio_id)?;
     validate_id(&room_id)?;
     let clean_name = name.trim().to_string();
@@ -369,11 +492,14 @@ pub fn update_room(
     room.name = clean_name;
     room.description = description.trim().to_string();
     room.updated_at = now_iso();
-    write_json_pretty(&room_file, &room)?;
+    write_json_atomic(&room_file, &room)?;
     Ok(room)
 }
 
 pub fn delete_room(root: &Path, studio_id: String, room_id: String) -> Result<(), String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
     validate_id(&studio_id)?;
     validate_id(&room_id)?;
     let room_dir = root
@@ -399,7 +525,11 @@ mod tests {
         ));
         let (cfg, _) = ensure_workspace_initialized(&tmp).expect("init workspace");
         assert_eq!(cfg.version, 1);
+        assert_eq!(cfg.mcp_port, 43110);
+        assert!(cfg.mcp_enabled);
+        assert!(cfg.hidden_widgets.is_empty());
         assert!(tmp.join("arachne.json").exists());
+        assert!(tmp.join("approvals.json").exists());
         assert!(tmp.join("activity.log.jsonl").exists());
         assert!(tmp.join("studios").is_dir());
         assert!(tmp.join("agents").is_dir());
@@ -428,8 +558,12 @@ mod tests {
         )
         .expect("create room");
         assert_eq!(room.id, "research");
-        assert!(tmp.join("studios/kdp-publishing/rooms/research/room.json").exists());
-        assert!(tmp.join("studios/kdp-publishing/rooms/research/canvas.json").exists());
+        assert!(tmp
+            .join("studios/kdp-publishing/rooms/research/room.json")
+            .exists());
+        assert!(tmp
+            .join("studios/kdp-publishing/rooms/research/canvas.json")
+            .exists());
 
         let updated_room = update_room(
             &tmp,
@@ -449,6 +583,42 @@ mod tests {
         delete_studio(&tmp, studio.studio.id).expect("delete studio");
         let snap_after = read_workspace_snapshot(&tmp).expect("snapshot after delete");
         assert!(snap_after.studios.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn legacy_m1_arachne_json_loads_with_defaults() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-legacy-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let legacy = serde_json::json!({
+            "version": 1,
+            "workspaceName": "Arachne",
+            "preset": "pixel-office",
+            "layout": ["since-you-were-gone", "studios-overview"],
+            "lastOpenedAt": "2026-12-15T01:03:39Z",
+            "lastClosedAt": null
+        });
+        fs::write(
+            tmp.join("arachne.json"),
+            serde_json::to_string_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let (cfg, _) = ensure_workspace_initialized(&tmp).expect("init over legacy");
+        assert_eq!(cfg.mcp_port, 43110);
+        assert!(cfg.mcp_enabled);
+        assert!(cfg.hidden_widgets.is_empty());
+        assert!(tmp.join("approvals.json").exists());
+
+        // Ensure no .tmp files left behind
+        for entry in fs::read_dir(&tmp).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            assert!(!name.contains(".tmp."), "stray temp file: {name}");
+        }
 
         let _ = fs::remove_dir_all(&tmp);
     }

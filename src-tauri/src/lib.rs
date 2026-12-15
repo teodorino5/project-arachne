@@ -1,17 +1,23 @@
-mod activity;
-mod models;
-mod workspace;
+pub mod activity;
+pub mod agents;
+pub mod content;
+pub mod mcp_server;
+pub mod mcp_tools;
+pub mod models;
+pub mod workspace;
 
 use models::{
-    ActivityActor, ActivityEvent, ActivityFeed, Room, Studio, StudioWithRooms, WorkspaceSnapshot,
+    ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, JoinSnippet, McpStatus, Room,
+    Studio, StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
 };
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 pub struct AppState {
-    pub workspace_path: Mutex<PathBuf>,
+    pub workspace_path: Arc<Mutex<PathBuf>>,
     pub session_since: Mutex<Option<String>>,
+    pub mcp_handle: mcp_server::McpServerHandle,
 }
 
 fn log_and_emit(
@@ -71,6 +77,9 @@ fn switch_workspace(
             .map_err(|_| "Session lock poisoned".to_string())?;
         *since_guard = since;
     }
+    let _ = app.emit("arachne:workspace", true);
+    let _ = app.emit("arachne:agents", true);
+    let _ = app.emit("arachne:approvals", true);
     workspace::read_workspace_snapshot(&pb)
 }
 
@@ -313,16 +322,149 @@ fn log_human_note(
     Ok(event)
 }
 
+#[tauri::command]
+fn get_mcp_status(state: State<'_, AppState>) -> Result<McpStatus, String> {
+    Ok(state.mcp_handle.status())
+}
+
+#[tauri::command]
+fn get_join_snippet(
+    state: State<'_, AppState>,
+    studio_id: Option<String>,
+    room_id: Option<String>,
+) -> Result<JoinSnippet, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let status = state.mcp_handle.status();
+    agents::build_join_snippet(&root, &status, studio_id.as_deref(), room_id.as_deref())
+}
+
+#[tauri::command]
+fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    agents::list_agents(&root)
+}
+
+#[tauri::command]
+fn list_approvals(state: State<'_, AppState>) -> Result<Vec<ApprovalItem>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let mut items = agents::list_approvals(&root)?.items;
+    items.reverse();
+    Ok(items)
+}
+
+#[tauri::command]
+fn decide_approval(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    approval_id: String,
+    decision: String,
+    note: Option<String>,
+) -> Result<ApprovalItem, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let (item, updated_agent) = agents::decide_approval(&root, &approval_id, &decision, note)?;
+    let _ = app.emit("arachne:approvals", true);
+    if updated_agent.is_some() {
+        let _ = app.emit("arachne:agents", true);
+    }
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(item)
+}
+
+#[tauri::command]
+fn update_agent_assignment(
+    app: AppHandle,
+    app_state: State<'_, AppState>,
+    agent_id: String,
+    studio_id: Option<String>,
+    room_id: Option<String>,
+    state: Option<String>,
+    status_line: Option<String>,
+) -> Result<Agent, String> {
+    let root = app_state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let updated =
+        agents::update_agent_assignment(&root, &agent_id, studio_id, room_id, state, status_line)?;
+    let _ = app.emit("arachne:agents", true);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn remove_agent(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    agents::remove_agent(&root, &agent_id)?;
+    let _ = app.emit("arachne:agents", true);
+    let _ = app.emit("arachne:approvals", true);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let initial_path = workspace::load_saved_workspace_path(app.handle())?;
-            let (_, since) = workspace::ensure_workspace_initialized(&initial_path)?;
+            let (cfg, since) = workspace::ensure_workspace_initialized(&initial_path)?;
+            let shared_path = Arc::new(Mutex::new(initial_path));
+
+            let app_handle = app.handle().clone();
+            let event_hook: mcp_server::EventHook = Arc::new(move |evt| match evt {
+                WorkspaceEvent::AgentsChanged => {
+                    let _ = app_handle.emit("arachne:agents", true);
+                }
+                WorkspaceEvent::ApprovalsChanged => {
+                    let _ = app_handle.emit("arachne:approvals", true);
+                }
+                WorkspaceEvent::WorkspaceChanged => {
+                    let _ = app_handle.emit("arachne:workspace", true);
+                }
+                WorkspaceEvent::ActivityAdded(event) => {
+                    let _ = app_handle.emit("arachne:activity", &event);
+                }
+            });
+
+            let mcp_handle = mcp_server::start_mcp_server(
+                shared_path.clone(),
+                cfg.mcp_port,
+                cfg.mcp_enabled,
+                event_hook,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+
             app.manage(AppState {
-                workspace_path: Mutex::new(initial_path),
+                workspace_path: shared_path,
                 session_since: Mutex::new(since),
+                mcp_handle,
             });
             Ok(())
         })
@@ -347,6 +489,13 @@ pub fn run() {
             get_activity_feed,
             mark_caught_up,
             log_human_note,
+            get_mcp_status,
+            get_join_snippet,
+            list_agents,
+            list_approvals,
+            decide_approval,
+            update_agent_assignment,
+            remove_agent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Arachne");

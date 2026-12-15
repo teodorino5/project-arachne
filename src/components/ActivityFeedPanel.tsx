@@ -24,6 +24,15 @@ function relativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
+function isAfterTimestamp(evtTs: string, sinceTs: string): boolean {
+  const evtMs = Date.parse(evtTs);
+  const sinceMs = Date.parse(sinceTs);
+  if (!Number.isNaN(evtMs) && !Number.isNaN(sinceMs)) {
+    return evtMs > sinceMs;
+  }
+  return evtTs > sinceTs;
+}
+
 export function ActivityFeedPanel({
   feed,
   studios,
@@ -143,7 +152,8 @@ export function ActivityFeedPanel({
           {events.map((evt) => {
             const studio = evt.studioId ? studioMap.get(evt.studioId) : null;
             const isUnread =
-              !feed?.sinceTimestamp || evt.timestamp > feed.sinceTimestamp;
+              !feed?.sinceTimestamp ||
+              isAfterTimestamp(evt.timestamp, feed.sinceTimestamp);
             return (
               <li
                 key={evt.id}
