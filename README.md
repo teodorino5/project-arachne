@@ -1,0 +1,196 @@
+# Project Arachne
+
+A calm, local-first desktop command centre where you run multiple creative studios and AI agent teams from one plain-text workspace (`~/Arachne`).
+
+Built with **Tauri v2 (Rust)**, **React + TypeScript**, and **pure 2D Canvas** — zero WebGL, zero database servers, and zero LLM cost for the app itself.
+
+---
+
+## Core Principles
+
+- **Local-first plain files (`~/Arachne`)**: Every studio, room, agent visual spec, note, canvas card, showcase pin, checklist, approval, and activity log lives in readable Markdown (`.md`) and JSON (`.json` / `.jsonl`). No proprietary database, no cloud lock-in.
+- **Zero model cost for the app**: The built-in CEO rules engine (`ceo.rs`) is 100% deterministic Rust — stale studio/room detection, blocked-agent alerts, pending approvals, open checklists, recurring-pattern schedule suggestions, and Morning Reports run locally at $0.
+- **Featherweight & calm**: Pure HTML5 2D Canvas (no WebGL/3D, no heavy UI frameworks). All canvas animations automatically pause when the window is unfocused, the document is hidden, or `prefers-reduced-motion` is enabled — keeping idle CPU near zero. True-neutral Dark and Light themes included.
+- **Human-in-the-loop by default**: New agents register via `arachne_join` and land in the **Approval Inbox**. Until you approve them, they can read the handbook, inspect notes, customize their pixel character, and send heartbeats — but cannot write notes, pin deliverables, answer checklists, or enter active working states.
+- **Folder-based visual presets**: Rooms render through swappable preset manifests (`presets/<id>/manifest.json`), starting with **Pixel Office v1** (6 room styles + customizable pixel characters).
+
+---
+
+## Screenshots
+
+### Home Feed & "Since You Were Gone"
+Rearrangeable Home widgets showing recent activity across studios, pending approvals, and deterministic schedule suggestions.
+
+![Home feed with Since You Were Gone activity stream and schedule suggestions](docs/screenshots/01-home-feed.png)
+
+### Spiderweb Topology & CEO Morning Report
+2D Canvas Spiderweb view with the CEO at the centre, glowing active threads to studios and departments, dusty dashed threads for stale areas, and a zero-cost Morning Report brief.
+
+![2D Canvas Spiderweb topology and deterministic CEO Morning Report](docs/screenshots/02-spiderweb-ceo.png)
+
+### Pixel Office Room View
+Live 2D Canvas room view with customizable pixel characters animating their real-time states (`working`, `researching`, `idle`, `blocked`, `done`) and short status lines.
+
+![Pixel Office 2D Canvas room with animated Claude agents](docs/screenshots/03-pixel-office.png)
+
+### Room Canvas Board
+Spatial `canvas.json` board with draggable, pinnable text, link, and image cards shared between you and your agents.
+
+![Studio Room Canvas board with draggable cards](docs/screenshots/04-canvas-board.png)
+
+### Studio Brain & Room Markdown Notes
+Read and edit Studio-wide Brain notes (`brain/*.md`) and Room-specific notes (`notes/*.md`) with live Markdown preview.
+
+![Studio Brain and Room Markdown Notes view](docs/screenshots/05-notes-view.png)
+
+### Approval Inbox
+Review and approve or reject incoming agent join requests and high-impact action requests before agents write to your workspace.
+
+![Human-in-the-loop Approval Inbox drawer](docs/screenshots/06-approval-inbox.png)
+
+---
+
+## Architecture
+
+```text
+project-arachne/
+├── src/                        # React + TypeScript + 2D Canvas frontend
+│   ├── canvas/                 # Pixel character renderer & Pixel Office 2D engine
+│   ├── components/             # TopBar, PixelOfficeCanvas, SpiderwebCanvas,
+│   │                           # Notes, Canvas, Showcase, Checklist, Toolbelt,
+│   │                           # CeoMorningReport, ApprovalInbox, JoinSnippetModal
+│   ├── api.ts                  # Typed Tauri invoke wrappers
+│   └── styles.css              # True-neutral Dark & Light themes
+├── src-tauri/                  # Tauri v2 Rust backend
+│   └── src/
+│       ├── lib.rs              # Tauri commands & live event emitter
+│       ├── workspace.rs        # ~/Arachne workspace init, studios, rooms, config
+│       ├── agents.rs           # Agent registry, tokens, approval gate, join snippet
+│       ├── content.rs          # Notes, canvas.json, showcase.json, checklists
+│       ├── presets.rs          # Folder-based preset manifest loader
+│       ├── ceo.rs              # Deterministic $0 CEO rules engine & Spiderweb graph
+│       ├── seed.rs             # Safe, non-destructive default studio seeder
+│       ├── mcp_server.rs       # Local HTTP server (127.0.0.1:43110): MCP + SSE + REST
+│       ├── mcp_tools.rs        # 11 MCP tool handlers
+│       └── bin/arachne_mcp.rs  # Stdio MCP bridge for Claude Desktop / CLI clients
+└── docs/screenshots/           # App screenshots
+```
+
+### Workspace Layout (`~/Arachne`)
+
+```text
+~/Arachne/
+├── arachne.json                # Workspace config, active preset, Home widget layout, MCP port
+├── activity.log.jsonl          # Append-only activity stream powering Morning Reports
+├── approvals.json              # Pending & resolved human-in-the-loop approvals
+├── agents/
+│   └── <agent-id>.json         # Agent metadata, auth token, state, and visualSpec
+├── presets/
+│   └── pixel-office/
+│       └── manifest.json       # Pluggable room preset definition
+└── studios/
+    └── <studio-id>/
+        ├── studio.json         # Studio metadata, colour, toolbelt
+        ├── checklist.json      # Studio Q&A and checklist board
+        ├── brain/*.md          # Studio-wide Markdown brain notes
+        ├── showcase/
+        │   └── showcase.json   # Studio-level pinned deliverables
+        └── rooms/<room-id>/
+            ├── room.json       # Room metadata & visual style
+            ├── canvas.json     # Spatial draggable cards
+            ├── notes/*.md      # Room-specific Markdown notes
+            └── showcase/
+                └── showcase.json
+```
+
+---
+
+## Connecting Claude & MCP Agents
+
+When Project Arachne is running, it hosts a local MCP & REST server bound strictly to loopback (`127.0.0.1:43110` by default):
+
+- **MCP Streamable HTTP**: `http://127.0.0.1:43110/mcp`
+- **MCP SSE**: `http://127.0.0.1:43110/sse`
+- **REST Fallback**: `http://127.0.0.1:43110/api/v1`
+- **Health Check**: `GET http://127.0.0.1:43110/health`
+
+You can also click **Connect Agent** in the Arachne top bar to generate a pre-targeted join snippet for any studio or room.
+
+### Option 1: Claude Desktop / Stdio MCP Config
+
+Add `arachne` to your `claude_desktop_config.json` (or any stdio MCP client):
+
+```json
+{
+  "mcpServers": {
+    "arachne": {
+      "command": "/path/to/arachne_mcp",
+      "args": ["--workspace", "/Users/<you>/Arachne"]
+    }
+  }
+}
+```
+
+### Option 2: Claude Chat Join Prompt Snippet
+
+Paste this into any Claude chat session connected to the Arachne MCP server:
+
+```text
+Connect to my local Project Arachne workspace (studio `roblox-games` / room `studio-engineering`).
+MCP Streamable HTTP: http://127.0.0.1:43110/mcp
+MCP SSE: http://127.0.0.1:43110/sse
+REST Fallback: http://127.0.0.1:43110/api/v1
+
+Steps:
+1. Call `arachne_handbook` to inspect studios, rooms, toolbelts, and checklist questions.
+2. Call `arachne_join` with `{"name": "<Your Name>", "role": "<Your Role>", "studio_id": "roblox-games", "room_id": "studio-engineering"}` and save the returned `agentId` and `token`.
+3. Customize your pixel character with `arachne_set_character`.
+4. Poll `arachne_heartbeat` until `approvalStatus` becomes `approved` (I will approve you in Arachne's Approval Inbox).
+5. Once approved, use `arachne_set_state`, `arachne_read_notes`, `arachne_write_note`, `arachne_pin_canvas`, `arachne_pin_showcase`, and `arachne_checklist` to collaborate.
+```
+
+### Available MCP Tools (11)
+
+| Tool | Purpose | Requires Approval? |
+| :--- | :--- | :--- |
+| `arachne_handbook` | Inspect studios, rooms, toolbelts, checklists, and workspace conventions | No |
+| `arachne_join` | Register a new agent and create an entry in the Approval Inbox | No |
+| `arachne_set_character` | Set pixel character `visualSpec` (`body`, colours, `hairStyle`, `accessory`, `prop`) | No |
+| `arachne_heartbeat` | Check `approvalStatus` and keep agent presence alive | No |
+| `arachne_read_notes` | Read studio `brain/*.md` and room `notes/*.md` files | No |
+| `arachne_set_state` | Update live state (`working`, `researching`, `idle`, `blocked`, `done`) + status line | Yes |
+| `arachne_write_note` | Write or update a studio Brain note or room Markdown note | Yes |
+| `arachne_pin_canvas` | Pin a `text`, `link`, or `image` card to a room's `canvas.json` | Yes |
+| `arachne_pin_showcase` | Pin a deliverable to the studio or room Showcase wall | Yes |
+| `arachne_checklist` | Read or answer studio checklist items | Yes |
+| `arachne_request_approval` | Submit a custom human-in-the-loop approval request to the Approval Inbox | Yes |
+
+---
+
+## Starter Studios (`Seed Studios`)
+
+Click **Seed Studios** in the Home header to safely populate three ready-to-use studios (strictly non-destructive — existing studios and agents in `~/Arachne` are never overwritten):
+
+1. **KDP** (`kdp`) — Niche & Comps, Manuscript & Continuity QA, Covers/Formats & KDP Ops (3 Claude agents).
+2. **Roblox Games** (`roblox-games`) — Design & Balance Sims, Studio Engineering, Art Pipeline, Playtest & Launch (4 Claude agents).
+3. **Anime Short Form Studio** (`anime-short-form-studio`) — No-Repeat Queue & Hooks, Remotion & Scene Kit, Kokoro TTS & Mix, Frame QA & Scheduling (4 Claude agents).
+
+---
+
+## Development & Verification
+
+Prerequisites: Node.js 20+, Rust stable toolchain, and Tauri v2 system prerequisites.
+
+```bash
+# Install frontend dependencies
+npm install
+
+# Launch the desktop app in development mode (Vite HMR + Tauri window + local MCP server)
+npm run tauri dev
+
+# Type-check and build the frontend bundle
+npm run build
+
+# Run the Rust unit, stdio, and MCP/REST integration test suite
+cd src-tauri && cargo test
+```
