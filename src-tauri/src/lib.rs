@@ -1,17 +1,20 @@
 pub mod activity;
 pub mod agents;
+pub mod ceo;
 pub mod content;
 pub mod mcp_server;
 pub mod mcp_tools;
 pub mod models;
 pub mod presets;
+pub mod seed;
 pub mod workspace;
 
 use models::{
     ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, ArachneConfig, CanvasBoard,
     CanvasCard, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests, JoinSnippet,
-    McpStatus, NoteDocument, NoteSummary, PresetManifest, Room, ShowcaseIndex, ShowcaseItem,
-    Studio, StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
+    McpStatus, MorningReport, NoteDocument, NoteSummary, PresetManifest, Room, SeedResult,
+    ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio, StudioWithRooms, WorkspaceEvent,
+    WorkspaceSnapshot,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -952,6 +955,73 @@ fn update_studio_toolbelt(
     Ok(studio)
 }
 
+#[tauri::command]
+fn get_ceo_report(
+    state: State<'_, AppState>,
+    stale_days: Option<i64>,
+    window_hours: Option<i64>,
+) -> Result<MorningReport, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    ceo::generate_morning_report(&root, stale_days, window_hours)
+}
+
+#[tauri::command]
+fn get_spiderweb_graph(
+    state: State<'_, AppState>,
+    stale_days: Option<i64>,
+) -> Result<SpiderwebGraph, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    ceo::build_spiderweb_graph(&root, stale_days)
+}
+
+#[tauri::command]
+fn update_workspace_layout(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    layout: Vec<String>,
+    hidden_widgets: Vec<String>,
+) -> Result<ArachneConfig, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let cfg = workspace::update_workspace_layout(&root, layout, hidden_widgets)?;
+    let _ = app.emit("arachne:workspace", true);
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn seed_default_studios(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SeedResult, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let result = seed::seed_default_studios(&root)?;
+    if !result.created_studios.is_empty() {
+        let _ = app.emit("arachne:workspace", true);
+        let _ = app.emit("arachne:agents", true);
+        if let Ok(events) = activity::read_events(&root, None, 1) {
+            if let Some(latest) = events.first() {
+                let _ = app.emit("arachne:activity", latest);
+            }
+        }
+    }
+    Ok(result)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1042,6 +1112,10 @@ pub fn run() {
             add_checklist_question,
             delete_checklist_item,
             update_studio_toolbelt,
+            get_ceo_report,
+            get_spiderweb_graph,
+            update_workspace_layout,
+            seed_default_studios,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Arachne");

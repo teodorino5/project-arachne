@@ -2023,3 +2023,183 @@ button {
   font-size: 13.5px;
   font-weight: 500;
 }
+
+/* Milestone 6: Spiderweb, CEO Morning Report & Home Widgets Layout */
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+  margin-left: 6px;
+}
+
+.legend-dot.active-dot {
+  background: #247b50;
+}
+
+.legend-dot.stale-dot {
+  background: #c4c4bc;
+}
+
+.legend-dot.blocked-dot {
+  background: #b91c1c;
+}
+
+.spiderweb-tooltip {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--ground);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.ceo-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ceo-kpi {
+  background: var(--ground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ceo-kpi-val {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ceo-kpi-label {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ceo-subsection {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--raised);
+}
+
+.ceo-sub-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ceo-alert-list,
+.ceo-suggestion-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ceo-alert-item,
+.ceo-suggestion-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-control);
+  background: var(--ground);
+  border: 1px solid var(--border);
+}
+
+.ceo-alert-item.severity-critical {
+  border-left: 3px solid #b91c1c;
+  background: #fef2f2;
+}
+
+.ceo-alert-item.severity-warning {
+  border-left: 3px solid #d97706;
+  background: #fffbeb;
+}
+
+.ceo-alert-item.severity-info {
+  border-left: 3px solid #2563eb;
+}
+
+.ceo-alert-body {
+  min-width: 0;
+}
+
+.ceo-alert-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ceo-alert-summary {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ceo-markdown-box {
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--ground);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.layout-editor-bar {
+  background: var(--surface);
+}
+
+.layout-widget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.layout-widget-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: var(--radius-control);
+  background: var(--ground);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.muted-strike {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+/* Milestone 7: Seed Studios notice banner */
+.notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #e6f4ec;
+  color: #166534;
+  border: 1px solid #cce7d7;
+  border-radius: var(--radius-control);
+  padding: 9px 12px;
+  font-size: 13px;
+}

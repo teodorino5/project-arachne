@@ -1,0 +1,640 @@
+use crate::activity;
+use crate::agents::generate_token;
+use crate::models::{
+    ActivityActor, Agent, CanvasBoard, CanvasCard, CharacterVisualSpec, ChecklistDoc,
+    ChecklistItem, Room, SeedResult, ShowcaseIndex, ShowcaseItem, Studio,
+};
+use crate::workspace::{
+    ensure_workspace_initialized, now_iso, workspace_write_lock, write_json_atomic,
+    write_text_atomic,
+};
+use std::fs;
+use std::path::Path;
+
+struct SeedRoomSpec<'a> {
+    id: &'a str,
+    name: &'a str,
+    description: &'a str,
+    style: &'a str,
+}
+
+struct SeedAgentSpec<'a> {
+    id: &'a str,
+    name: &'a str,
+    role: &'a str,
+    room_id: &'a str,
+    state: &'a str,
+    status_line: &'a str,
+    skills: &'a [&'a str],
+    visual: CharacterVisualSpec,
+}
+
+struct SeedStudioSpec<'a> {
+    id: &'a str,
+    name: &'a str,
+    icon: &'a str,
+    colour: &'a str,
+    toolbelt: &'a [&'a str],
+    checklist: &'a [&'a str],
+    brain_note: &'a str,
+    showcase_title: &'a str,
+    showcase_summary: &'a str,
+    canvas_room_id: &'a str,
+    canvas_card_title: &'a str,
+    canvas_card_text: &'a str,
+    rooms: Vec<SeedRoomSpec<'a>>,
+    agents: Vec<SeedAgentSpec<'a>>,
+}
+
+fn spec_char(
+    body: &str,
+    primary: &str,
+    secondary: &str,
+    skin: &str,
+    hair_style: &str,
+    hair_colour: &str,
+    accessory: &str,
+    prop: &str,
+) -> CharacterVisualSpec {
+    CharacterVisualSpec {
+        body: body.to_string(),
+        primary_colour: primary.to_string(),
+        secondary_colour: secondary.to_string(),
+        skin_tone: skin.to_string(),
+        hair_style: hair_style.to_string(),
+        hair_colour: hair_colour.to_string(),
+        accessory: accessory.to_string(),
+        prop: prop.to_string(),
+    }
+}
+
+fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
+    vec![
+        SeedStudioSpec {
+            id: "kdp",
+            name: "KDP",
+            icon: "book",
+            colour: "#247b50",
+            toolbelt: &[
+                "Amazon Autocomplete & BSR Comps",
+                "KDP Print Cost/Royalty Calculator",
+                "Canva & Interior Renderer",
+                "AI Content Disclosure Checklist",
+                "Sales & KU Tracker",
+            ],
+            checklist: &[
+                "Fix She Never Left the House ch. 6–7 continuity & timeline",
+                "Release Paperback + Kindle editions",
+                "Draft & QA 3 new fictional true-crime titles",
+                "Verify AI-generated content disclosures before setup",
+                "Review 30–60 day sales & KU reads",
+            ],
+            brain_note: "# KDP Publishing Studio\n\n## Mission\nGrow from 6 live titles to 30–50 high-craft books across validated niches, starting with 3–5 fictional true-crime titles alongside *She Never Left the House*.\n\n## Operating Rules\n- Audit Amazon autocomplete and BSR comps before outlining.\n- Run continuity and timeline QA on every chapter before formatting.\n- Complete AI-generated content disclosures prior to KDP upload.\n",
+            showcase_title: "She Never Left the House — Edition Tracker",
+            showcase_summary: "Active flagship title: ch. 6–7 continuity pass + Paperback & Kindle launch checklist.",
+            canvas_room_id: "editorial-qa",
+            canvas_card_title: "Ch. 6–7 Timeline Audit",
+            canvas_card_text: "Verify character dates, house floorplan references, and chapter transitions before final Paperback + Kindle export.",
+            rooms: vec![
+                SeedRoomSpec {
+                    id: "niche-research",
+                    name: "Niche & Comps",
+                    description: "Amazon autocomplete, BSR comps, and fictional true-crime demand research.",
+                    style: "research-lab",
+                },
+                SeedRoomSpec {
+                    id: "editorial-qa",
+                    name: "Manuscript & Continuity QA",
+                    description: "Chapter continuity, timeline audits, and editorial quality passes.",
+                    style: "desk-loft",
+                },
+                SeedRoomSpec {
+                    id: "formatting-publishing",
+                    name: "Covers, Formats & KDP Ops",
+                    description: "Paperback/Kindle interiors, covers, AI disclosure, and KDP publishing ops.",
+                    style: "atelier",
+                },
+            ],
+            agents: vec![
+                SeedAgentSpec {
+                    id: "kdp-scout",
+                    name: "KDP Scout",
+                    role: "Niche Researcher",
+                    room_id: "niche-research",
+                    state: "researching",
+                    status_line: "Auditing fictional true-crime BSR comps",
+                    skills: &["niche-research", "bsr-comps", "keyword-mining"],
+                    visual: spec_char("jacket", "#247b50", "#e5e5e1", "#f1c27d", "short", "#2c221e", "glasses", "book"),
+                },
+                SeedAgentSpec {
+                    id: "kdp-editor",
+                    name: "KDP Editor",
+                    role: "Editorial QA",
+                    room_id: "editorial-qa",
+                    state: "working",
+                    status_line: "Checking She Never Left the House ch. 6–7 timeline",
+                    skills: &["continuity-qa", "line-editing", "timeline-audit"],
+                    visual: spec_char("suit", "#1f5f42", "#f5f2eb", "#e0ac69", "bob", "#4a3728", "glasses", "coffee"),
+                },
+                SeedAgentSpec {
+                    id: "kdp-publisher",
+                    name: "KDP Publisher",
+                    role: "KDP Ops",
+                    room_id: "formatting-publishing",
+                    state: "idle",
+                    status_line: "Ready for Paperback + Kindle export",
+                    skills: &["interior-formatting", "kdp-ops", "ai-disclosure"],
+                    visual: spec_char("hoodie", "#0f766e", "#e5e5e1", "#c68642", "ponytail", "#1f1b18", "none", "laptop"),
+                },
+            ],
+        },
+        SeedStudioSpec {
+            id: "roblox-games",
+            name: "Roblox Games",
+            icon: "gamepad",
+            colour: "#2563eb",
+            toolbelt: &[
+                "Roblox Studio MCP (execute_luau, multi_edit, screen_capture)",
+                "Open Cloud Asset Upload + Decal->Image ID Converter",
+                "PIL Sprite Sheet Packer (<=1024x1024)",
+                "Deterministic Combat Simulator",
+                "Roblox Success Playbook",
+            ],
+            checklist: &[
+                "Run seeded execute_luau balance sims for Zones 1–5",
+                "Pack & wire remaining sprite sheets (<=1024px)",
+                "Verify 360x640 phone UI & DataStore persistence",
+                "Test Gem Shop ProcessReceipt & Arena snapshots",
+                "Complete pre-launch ship checklist (thumbnails, analytics, ad plan)",
+            ],
+            brain_note: "# Roblox Games Studio\n\n## Active Portfolio\n*Anime Ascension*, *Ascension Cards*, *Riftbreaker Trials*, *Beacon Breakwater*, and *Last Lantern*.\n\n## Engineering & Launch Standards\n- Keep sprite sheets packed at <=1024x1024 via PIL packer.\n- Validate 360x640 phone layouts and DataStore persistence before every playtest.\n- Run deterministic Zones 1–5 balance sims via `execute_luau`.\n",
+            showcase_title: "Zones 1–5 Deterministic Balance Snapshot",
+            showcase_summary: "Baseline progression curves and ProcessReceipt verification for active Roblox titles.",
+            canvas_room_id: "design-balance",
+            canvas_card_title: "Zones 1–5 Sim Targets",
+            canvas_card_text: "Track DPS curve, drop rates, and Arena snapshot parity across Anime Ascension and Ascension Cards.",
+            rooms: vec![
+                SeedRoomSpec {
+                    id: "design-balance",
+                    name: "Design, Config & Balance Sims",
+                    description: "Zones 1–5 economy, deterministic combat sims, and progression tuning.",
+                    style: "war-room",
+                },
+                SeedRoomSpec {
+                    id: "studio-engineering",
+                    name: "Luau Services & UIKit",
+                    description: "Luau services, DataStore persistence, ProcessReceipt, and 360x640 phone UI.",
+                    style: "pixel-office",
+                },
+                SeedRoomSpec {
+                    id: "art-pipeline",
+                    name: "GPT Art Batches & Sprite Sheets",
+                    description: "Open Cloud asset uploads, Decal-to-Image conversion, and <=1024px sprite sheets.",
+                    style: "atelier",
+                },
+                SeedRoomSpec {
+                    id: "release-qa",
+                    name: "Playtest & Launch",
+                    description: "Pre-launch ship checklist, Arena snapshots, thumbnails, analytics, and ad plan.",
+                    style: "research-lab",
+                },
+            ],
+            agents: vec![
+                SeedAgentSpec {
+                    id: "roblox-architect",
+                    name: "Roblox Architect",
+                    role: "Luau Systems",
+                    room_id: "studio-engineering",
+                    state: "working",
+                    status_line: "Hardening DataStore & ProcessReceipt handlers",
+                    skills: &["luau", "datastore", "uikit"],
+                    visual: spec_char("hoodie", "#2563eb", "#dbeafe", "#f1c27d", "spiky", "#1e293b", "headphones", "laptop"),
+                },
+                SeedAgentSpec {
+                    id: "roblox-balancer",
+                    name: "Roblox Balancer",
+                    role: "Economy & Sims",
+                    room_id: "design-balance",
+                    state: "researching",
+                    status_line: "Running seeded Zones 1–5 combat sims",
+                    skills: &["combat-sim", "economy-tuning", "execute-luau"],
+                    visual: spec_char("suit", "#1d4ed8", "#e5e5e1", "#e0ac69", "short", "#3b2f2f", "glasses", "tablet"),
+                },
+                SeedAgentSpec {
+                    id: "roblox-art-ops",
+                    name: "Roblox Art Ops",
+                    role: "Asset Pipeline",
+                    room_id: "art-pipeline",
+                    state: "working",
+                    status_line: "Packing <=1024px sprite sheets for Open Cloud",
+                    skills: &["sprite-packing", "open-cloud", "decal-conversion"],
+                    visual: spec_char("apron", "#3b82f6", "#f8fafc", "#8d5524", "ponytail", "#111827", "cap", "stylus"),
+                },
+                SeedAgentSpec {
+                    id: "roblox-qa",
+                    name: "Roblox QA",
+                    role: "Playtest & Release",
+                    room_id: "release-qa",
+                    state: "done",
+                    status_line: "Verified 360x640 phone UI layout pass",
+                    skills: &["playtest", "mobile-qa", "launch-ops"],
+                    visual: spec_char("jacket", "#0284c7", "#e5e5e1", "#f1c27d", "bob", "#4a3728", "none", "gamepad"),
+                },
+            ],
+        },
+        SeedStudioSpec {
+            id: "anime-short-form-studio",
+            name: "Anime Short Form Studio",
+            icon: "film",
+            colour: "#be123c",
+            toolbelt: &[
+                "Remotion + 2D/3D Scene Kit",
+                "Kokoro ONNX TTS (am_puck / am_fenrir)",
+                "ffprobe + short_qa.py (frame & -14 LUFS check)",
+                "YouTube Data API Scheduler",
+                "30-Short No-Repeat Queue",
+            ],
+            checklist: &[
+                "Select next hook with dramatic frame-0 visual",
+                "Generate Kokoro voiceover & verify caption sync",
+                "Render 1080x1920 30fps Short & inspect short_qa.py stills",
+                "Confirm -14 LUFS loudness & guidelines-safe original art",
+                "Schedule upload to Prague release slot",
+            ],
+            brain_note: "# Anime Short Form Studio\n\n## Pipeline\nAutomated vertical 1080x1920 30fps Short-form animation pipeline using Remotion + Scene Kit + Kokoro ONNX TTS across *Clip Lab Science* and *Flatli Media*.\n\n## Quality & Safety Guardrails\n- 100% original animated visuals to avoid anime-edit copyright/guideline flags.\n- Every Short passes `short_qa.py` frame still inspection and `-14 LUFS` loudness check.\n- Draw topics from the 30-Short No-Repeat Queue with a dramatic frame-0 hook.\n",
+            showcase_title: "1080x1920 Remotion + Kokoro Pipeline Spec",
+            showcase_summary: "Original scene-kit vertical Shorts with -14 LUFS audio and Prague release cadence.",
+            canvas_room_id: "scripts-hooks",
+            canvas_card_title: "Frame-0 Hook Formula",
+            canvas_card_text: "Open on high-contrast original motion at t=0.0s, lock caption sync to Kokoro am_puck / am_fenrir, inspect stills via short_qa.py.",
+            rooms: vec![
+                SeedRoomSpec {
+                    id: "scripts-hooks",
+                    name: "No-Repeat Queue & Hooks",
+                    description: "30-Short no-repeat queue and dramatic frame-0 visual hooks.",
+                    style: "desk-loft",
+                },
+                SeedRoomSpec {
+                    id: "animation-render",
+                    name: "Remotion & Scene Kit",
+                    description: "1080x1920 30fps original animated visuals in Remotion + Scene Kit.",
+                    style: "screening-room",
+                },
+                SeedRoomSpec {
+                    id: "voice-audio",
+                    name: "Kokoro TTS & Mix",
+                    description: "Kokoro ONNX voiceovers (am_puck / am_fenrir), caption sync, and -14 LUFS mix.",
+                    style: "atelier",
+                },
+                SeedRoomSpec {
+                    id: "qa-publishing",
+                    name: "Frame QA & Scheduling",
+                    description: "short_qa.py still inspection, guidelines check, and Prague release slots.",
+                    style: "war-room",
+                },
+            ],
+            agents: vec![
+                SeedAgentSpec {
+                    id: "shorts-writer",
+                    name: "Shorts Writer",
+                    role: "Hook & Script",
+                    room_id: "scripts-hooks",
+                    state: "working",
+                    status_line: "Drafting frame-0 hook from 30-Short queue",
+                    skills: &["hooks", "short-scripts", "no-repeat-queue"],
+                    visual: spec_char("tunic", "#be123c", "#ffe4e6", "#f1c27d", "bob", "#1f1b18", "glasses", "book"),
+                },
+                SeedAgentSpec {
+                    id: "shorts-director",
+                    name: "Shorts Director",
+                    role: "Remotion Animator",
+                    room_id: "animation-render",
+                    state: "working",
+                    status_line: "Rendering 1080x1920 original scene kit cut",
+                    skills: &["remotion", "scene-kit", "animation"],
+                    visual: spec_char("jacket", "#9f1239", "#f5f2eb", "#e0ac69", "spiky", "#2c221e", "cap", "camera"),
+                },
+                SeedAgentSpec {
+                    id: "shorts-audio",
+                    name: "Shorts Audio",
+                    role: "Voice & SFX",
+                    room_id: "voice-audio",
+                    state: "researching",
+                    status_line: "Tuning Kokoro am_puck mix to -14 LUFS",
+                    skills: &["kokoro-tts", "lufs-mastering", "caption-sync"],
+                    visual: spec_char("hoodie", "#e11d48", "#fff1f2", "#c68642", "short", "#111827", "headphones", "mic"),
+                },
+                SeedAgentSpec {
+                    id: "shorts-qa",
+                    name: "Shorts QA",
+                    role: "QA & Scheduler",
+                    room_id: "qa-publishing",
+                    state: "idle",
+                    status_line: "Queued for short_qa.py stills & Prague slot",
+                    skills: &["short-qa", "ffprobe", "youtube-scheduler"],
+                    visual: spec_char("suit", "#881337", "#e5e5e1", "#f1c27d", "ponytail", "#3b2f2f", "none", "laptop"),
+                },
+            ],
+        },
+    ]
+}
+
+pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
+    if !root.join("arachne.json").exists() {
+        ensure_workspace_initialized(root)?;
+    }
+
+    let specs = default_seed_specs();
+    let ts = now_iso();
+
+    let mut created_studios: Vec<String> = Vec::new();
+    let mut skipped_studios: Vec<String> = Vec::new();
+    let mut created_rooms = 0usize;
+    let mut created_agents = 0usize;
+    let mut skipped_agents = 0usize;
+
+    {
+        let _guard = workspace_write_lock()
+            .lock()
+            .map_err(|_| "Workspace write lock poisoned".to_string())?;
+
+        let studios_dir = root.join("studios");
+        let agents_dir = root.join("agents");
+        fs::create_dir_all(&studios_dir)
+            .map_err(|e| format!("Failed to create studios dir: {e}"))?;
+        fs::create_dir_all(&agents_dir)
+            .map_err(|e| format!("Failed to create agents dir: {e}"))?;
+
+        for spec in &specs {
+            let studio_dir = studios_dir.join(spec.id);
+            let studio_file = studio_dir.join("studio.json");
+
+            if studio_file.exists() {
+                skipped_studios.push(spec.id.to_string());
+                // Never overwrite existing studios or their rooms/agents
+                for ag in &spec.agents {
+                    if agents_dir.join(format!("{}.json", ag.id)).exists() {
+                        skipped_agents += 1;
+                    }
+                }
+                continue;
+            }
+
+            // Create studio directory structure
+            for sub in ["brain", "rooms", "showcase"] {
+                fs::create_dir_all(studio_dir.join(sub))
+                    .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
+            }
+
+            let studio = Studio {
+                id: spec.id.to_string(),
+                name: spec.name.to_string(),
+                icon: spec.icon.to_string(),
+                colour: spec.colour.to_string(),
+                checklist_questions: spec.checklist.iter().map(|s| s.to_string()).collect(),
+                toolbelt: spec.toolbelt.iter().map(|s| s.to_string()).collect(),
+                created_at: ts.clone(),
+                updated_at: ts.clone(),
+            };
+            write_json_atomic(&studio_file, &studio)?;
+
+            // Studio brain brief
+            write_text_atomic(&studio_dir.join("brain").join("studio-brief.md"), spec.brain_note)?;
+
+            // Studio checklist.json initialized from questions
+            let checklist_doc = ChecklistDoc {
+                items: spec
+                    .checklist
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, q)| ChecklistItem {
+                        id: format!("chk-seed-{}-{}", spec.id, idx + 1),
+                        question: q.to_string(),
+                        answer: String::new(),
+                        status: "open".to_string(),
+                        updated_by: "system".to_string(),
+                        updated_at: ts.clone(),
+                    })
+                    .collect(),
+            };
+            write_json_atomic(&studio_dir.join("checklist.json"), &checklist_doc)?;
+
+            // Studio showcase item
+            let showcase = ShowcaseIndex {
+                items: vec![ShowcaseItem {
+                    id: format!("shw-seed-{}", spec.id),
+                    title: spec.showcase_title.to_string(),
+                    kind: "markdown".to_string(),
+                    summary: spec.showcase_summary.to_string(),
+                    path: Some("studio-brief.md".to_string()),
+                    url: None,
+                    author: "seed".to_string(),
+                    pinned_at: ts.clone(),
+                    studio_id: spec.id.to_string(),
+                    room_id: None,
+                }],
+            };
+            write_json_atomic(&studio_dir.join("showcase").join("showcase.json"), &showcase)?;
+
+            // Create rooms
+            for rm_spec in &spec.rooms {
+                let room_dir = studio_dir.join("rooms").join(rm_spec.id);
+                for sub in ["notes", "showcase"] {
+                    fs::create_dir_all(room_dir.join(sub))
+                        .map_err(|e| format!("Failed to create room {sub}/: {e}"))?;
+                }
+                let room = Room {
+                    id: rm_spec.id.to_string(),
+                    name: rm_spec.name.to_string(),
+                    description: rm_spec.description.to_string(),
+                    style: rm_spec.style.to_string(),
+                    created_at: ts.clone(),
+                    updated_at: ts.clone(),
+                };
+                write_json_atomic(&room_dir.join("room.json"), &room)?;
+
+                let canvas = if rm_spec.id == spec.canvas_room_id {
+                    CanvasBoard {
+                        cards: vec![CanvasCard {
+                            id: format!("crd-seed-{}", spec.id),
+                            card_type: "text".to_string(),
+                            title: spec.canvas_card_title.to_string(),
+                            text: Some(spec.canvas_card_text.to_string()),
+                            image: None,
+                            link: None,
+                            x: 40.0,
+                            y: 40.0,
+                            width: 240.0,
+                            height: 150.0,
+                            colour: "#ffffff".to_string(),
+                            author: "seed".to_string(),
+                            created_at: ts.clone(),
+                            updated_at: ts.clone(),
+                        }],
+                    }
+                } else {
+                    CanvasBoard::default()
+                };
+                write_json_atomic(&room_dir.join("canvas.json"), &canvas)?;
+                write_json_atomic(
+                    &room_dir.join("showcase").join("showcase.json"),
+                    &ShowcaseIndex::default(),
+                )?;
+                created_rooms += 1;
+            }
+
+            // Create Claude chat agents (skip if agent file already exists)
+            for ag_spec in &spec.agents {
+                let agent_path = agents_dir.join(format!("{}.json", ag_spec.id));
+                if agent_path.exists() {
+                    skipped_agents += 1;
+                    continue;
+                }
+                let agent = Agent {
+                    id: ag_spec.id.to_string(),
+                    name: ag_spec.name.to_string(),
+                    client_type: "claude-chat".to_string(),
+                    role: ag_spec.role.to_string(),
+                    skills: ag_spec.skills.iter().map(|s| s.to_string()).collect(),
+                    studio_id: Some(spec.id.to_string()),
+                    room_id: Some(ag_spec.room_id.to_string()),
+                    state: ag_spec.state.to_string(),
+                    status_line: ag_spec.status_line.to_string(),
+                    approval_status: "approved".to_string(),
+                    visual_spec: ag_spec.visual.clone(),
+                    token: generate_token(),
+                    last_heartbeat: Some(ts.clone()),
+                    created_at: ts.clone(),
+                    updated_at: ts.clone(),
+                };
+                write_json_atomic(&agent_path, &agent)?;
+                created_agents += 1;
+            }
+
+            created_studios.push(spec.id.to_string());
+        }
+    }
+
+    let summary = if created_studios.is_empty() {
+        format!(
+            "All {} default studio(s) already exist; skipped without overwriting.",
+            skipped_studios.len()
+        )
+    } else {
+        format!(
+            "Seeded {} studio(s) ({}), {} room(s), and {} Claude agent(s){}.",
+            created_studios.len(),
+            created_studios.join(", "),
+            created_rooms,
+            created_agents,
+            if skipped_studios.is_empty() {
+                String::new()
+            } else {
+                format!("; skipped existing: {}", skipped_studios.join(", "))
+            }
+        )
+    };
+
+    if !created_studios.is_empty() {
+        let _ = activity::append_event(
+            root,
+            "workspace.seeded",
+            ActivityActor::human(),
+            None,
+            None,
+            summary.clone(),
+            None,
+        );
+    }
+
+    Ok(SeedResult {
+        created_studios,
+        skipped_studios,
+        created_rooms,
+        created_agents,
+        skipped_agents,
+        summary,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::list_agents;
+    use crate::workspace::{create_studio, read_studio, read_workspace_snapshot};
+    use chrono::Utc;
+
+    #[test]
+    fn seed_creates_three_studios_and_never_overwrites_existing() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-seed-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        ensure_workspace_initialized(&tmp).unwrap();
+
+        // Pre-create a custom KDP studio to verify non-destructive safety
+        let custom_kdp = create_studio(&tmp, "KDP".into(), "sparkles".into(), "#111111".into())
+            .expect("pre-create custom kdp");
+        assert_eq!(custom_kdp.studio.id, "kdp");
+        write_text_atomic(
+            &tmp.join("studios/kdp/brain/custom-note.md"),
+            "# My existing KDP notes",
+        )
+        .unwrap();
+
+        // First seed run: should skip `kdp`, create `roblox-games` and `anime-short-form-studio`
+        let res1 = seed_default_studios(&tmp).expect("seed pass 1");
+        assert_eq!(res1.skipped_studios, vec!["kdp"]);
+        assert_eq!(
+            res1.created_studios,
+            vec!["roblox-games", "anime-short-form-studio"]
+        );
+        assert_eq!(res1.created_rooms, 8);
+        assert_eq!(res1.created_agents, 8);
+
+        // Existing KDP studio must remain completely untouched
+        let kdp_after = read_studio(&tmp, "kdp").unwrap();
+        assert_eq!(kdp_after.icon, "sparkles");
+        assert_eq!(kdp_after.colour, "#111111");
+        assert!(tmp.join("studios/kdp/brain/custom-note.md").exists());
+        assert!(!tmp.join("studios/kdp/brain/studio-brief.md").exists());
+
+        // Second seed run: 100% idempotent, skips all 3
+        let res2 = seed_default_studios(&tmp).expect("seed pass 2");
+        assert!(res2.created_studios.is_empty());
+        assert_eq!(res2.skipped_studios.len(), 3);
+        assert_eq!(res2.created_rooms, 0);
+        assert_eq!(res2.created_agents, 0);
+
+        // Verify all seeded agents are claude-chat and approved
+        let agents = list_agents(&tmp).unwrap();
+        assert_eq!(agents.len(), 8);
+        assert!(agents.iter().all(|a| a.client_type == "claude-chat"));
+        assert!(agents.iter().all(|a| a.approval_status == "approved"));
+
+        let snap = read_workspace_snapshot(&tmp).unwrap();
+        assert_eq!(snap.studios.len(), 3);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn seed_fresh_workspace_populates_all_three_studios() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-seed-fresh-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        ensure_workspace_initialized(&tmp).unwrap();
+
+        let res = seed_default_studios(&tmp).expect("seed fresh");
+        assert_eq!(
+            res.created_studios,
+            vec!["kdp", "roblox-games", "anime-short-form-studio"]
+        );
+        assert!(res.skipped_studios.is_empty());
+        assert_eq!(res.created_rooms, 11);
+        assert_eq!(res.created_agents, 11);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

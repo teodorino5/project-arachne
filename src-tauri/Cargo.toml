@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Local-first desktop app where AI agents live and work in studios"
 authors = ["Project Arachne"]
 edition = "2021"
+default-run = "project-arachne"
 
 [lib]
 name = "project_arachne_lib"

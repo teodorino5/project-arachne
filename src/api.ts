@@ -13,12 +13,15 @@ import {
   CommunityManifests,
   JoinSnippet,
   McpStatus,
+  MorningReport,
   NoteDocument,
   NoteSummary,
   PresetManifest,
   Room,
+  SeedResult,
   ShowcaseIndex,
   ShowcaseItem,
+  SpiderwebGraph,
   Studio,
   WorkspaceSnapshot,
 } from "./types";
@@ -237,4 +240,15 @@ export const api = {
 
   updateStudioToolbelt: (studioId: string, toolbelt: string[]) =>
     invoke<Studio>("update_studio_toolbelt", { studioId, toolbelt }),
+
+  getCeoReport: (staleDays = 3, windowHours = 24) =>
+    invoke<MorningReport>("get_ceo_report", { staleDays, windowHours }),
+
+  getSpiderwebGraph: (staleDays = 3) =>
+    invoke<SpiderwebGraph>("get_spiderweb_graph", { staleDays }),
+
+  updateWorkspaceLayout: (layout: string[], hiddenWidgets: string[]) =>
+    invoke<ArachneConfig>("update_workspace_layout", { layout, hiddenWidgets }),
+
+  seedDefaultStudios: () => invoke<SeedResult>("seed_default_studios"),
 };

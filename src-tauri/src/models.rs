@@ -567,6 +567,17 @@ pub struct SpiderwebGraph {
     pub edges: Vec<SpiderwebEdge>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedResult {
+    pub created_studios: Vec<String>,
+    pub skipped_studios: Vec<String>,
+    pub created_rooms: usize,
+    pub created_agents: usize,
+    pub skipped_agents: usize,
+    pub summary: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
     AgentsChanged,

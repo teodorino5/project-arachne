@@ -237,6 +237,101 @@ export interface ChecklistDoc {
   items: ChecklistItem[];
 }
 
+export interface CeoAlert {
+  id: string;
+  severity: "critical" | "warning" | "info" | string;
+  kind: string;
+  title: string;
+  summary: string;
+  studioId: string | null;
+  roomId: string | null;
+  agentId: string | null;
+  daysStale: number | null;
+}
+
+export interface ScheduleSuggestion {
+  id: string;
+  title: string;
+  cadence: "daily" | "every-3-days" | "weekly" | string;
+  reason: string;
+  studioId: string | null;
+  roomId: string | null;
+  eventKind: string;
+  occurrences: number;
+}
+
+export interface StudioDigest {
+  studioId: string;
+  studioName: string;
+  colour: string;
+  recentEvents: number;
+  activeAgents: number;
+  blockedAgents: number;
+  openChecklistItems: number;
+  lastActivityAt: string | null;
+  daysSinceActivity: number | null;
+  status: "active" | "idle" | "stale" | "blocked" | string;
+}
+
+export interface MorningReport {
+  generatedAt: string;
+  windowHours: number;
+  staleThresholdDays: number;
+  headline: string;
+  totalEventsWindow: number;
+  totalStudios: number;
+  totalAgents: number;
+  activeAgents: number;
+  blockedAgents: number;
+  pendingApprovals: number;
+  openChecklistItems: number;
+  staleStudios: number;
+  alerts: CeoAlert[];
+  suggestions: ScheduleSuggestion[];
+  studioDigests: StudioDigest[];
+  markdownSummary: string;
+}
+
+export interface SpiderwebNode {
+  id: string;
+  kind: "ceo" | "studio" | "room" | string;
+  label: string;
+  studioId: string | null;
+  roomId: string | null;
+  colour: string;
+  health: "active" | "idle" | "stale" | "blocked" | string;
+  glow: number;
+  agentCount: number;
+  activeAgentCount: number;
+  blockedAgentCount: number;
+  recentEvents: number;
+  lastActivityAt: string | null;
+  daysStale: number | null;
+}
+
+export interface SpiderwebEdge {
+  from: string;
+  to: string;
+  health: string;
+  glow: number;
+}
+
+export interface SpiderwebGraph {
+  generatedAt: string;
+  staleThresholdDays: number;
+  nodes: SpiderwebNode[];
+  edges: SpiderwebEdge[];
+}
+
+export interface SeedResult {
+  createdStudios: string[];
+  skippedStudios: string[];
+  createdRooms: number;
+  createdAgents: number;
+  skippedAgents: number;
+  summary: string;
+}
+
 export const AGENT_STATES: AgentState[] = [
   "working",
   "researching",

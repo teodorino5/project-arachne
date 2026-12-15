@@ -7,8 +7,10 @@ import {
   Agent,
   ApprovalItem,
   McpStatus,
+  MorningReport,
   PresetManifest,
   Room,
+  SpiderwebGraph,
   Studio,
   WorkspaceSnapshot,
 } from "./types";
@@ -26,6 +28,38 @@ import { CanvasBoardPanel } from "./components/CanvasBoardPanel";
 import { ShowcaseWallPanel } from "./components/ShowcaseWallPanel";
 import { ChecklistBoardPanel } from "./components/ChecklistBoardPanel";
 import { ToolbeltPanel } from "./components/ToolbeltPanel";
+import { SpiderwebCanvas } from "./components/SpiderwebCanvas";
+import { CeoMorningReportPanel } from "./components/CeoMorningReportPanel";
+
+const DEFAULT_HOME_WIDGETS = [
+  "spiderweb",
+  "ceo",
+  "activity",
+  "studios",
+] as const;
+
+const HOME_WIDGET_LABELS: Record<string, string> = {
+  spiderweb: "Spiderweb Topology",
+  ceo: "CEO Morning Report",
+  activity: "Since You Were Gone",
+  studios: "Studios Grid",
+};
+
+function normalizeHomeLayout(raw?: string[]): string[] {
+  const allowed = new Set<string>(DEFAULT_HOME_WIDGETS);
+  const out: string[] = [];
+  for (const id of raw ?? []) {
+    if (allowed.has(id) && !out.includes(id)) {
+      out.push(id);
+    }
+  }
+  for (const id of DEFAULT_HOME_WIDGETS) {
+    if (!out.includes(id)) {
+      out.push(id);
+    }
+  }
+  return out;
+}
 
 type StudioTab =
   | "overview"
@@ -42,6 +76,11 @@ export function App() {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
   const [presets, setPresets] = useState<PresetManifest[]>([]);
+  const [ceoReport, setCeoReport] = useState<MorningReport | null>(null);
+  const [spiderweb, setSpiderweb] = useState<SpiderwebGraph | null>(null);
+  const [customizingHome, setCustomizingHome] = useState(false);
+  const [seedingStudios, setSeedingStudios] = useState(false);
+  const [seedNotice, setSeedNotice] = useState<string | null>(null);
   const [sinceOnly, setSinceOnly] = useState(false);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -93,21 +132,33 @@ export function App() {
   const refresh = useCallback(async () => {
     try {
       setError(null);
-      const [data, feedData, agentList, approvalList, status, presetList] =
-        await Promise.all([
-          api.getWorkspaceSnapshot(),
-          api.getActivityFeed(sinceOnly, 100),
-          api.listAgents(),
-          api.listApprovals(),
-          api.getMcpStatus(),
-          api.listPresets(),
-        ]);
+      const [
+        data,
+        feedData,
+        agentList,
+        approvalList,
+        status,
+        presetList,
+        reportData,
+        graphData,
+      ] = await Promise.all([
+        api.getWorkspaceSnapshot(),
+        api.getActivityFeed(sinceOnly, 100),
+        api.listAgents(),
+        api.listApprovals(),
+        api.getMcpStatus(),
+        api.listPresets(),
+        api.getCeoReport(3, 24),
+        api.getSpiderwebGraph(3),
+      ]);
       setSnapshot(data);
       setFeed(feedData);
       setAgents(agentList);
       setApprovals(approvalList);
       setMcpStatus(status);
       setPresets(presetList);
+      setCeoReport(reportData);
+      setSpiderweb(graphData);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -246,6 +297,65 @@ export function App() {
     ? pendingApprovals.filter((a) => a.studioId === activeStudio.id)
     : [];
 
+  const homeLayout = normalizeHomeLayout(snapshot?.config.layout);
+  const hiddenWidgets = snapshot?.config.hiddenWidgets ?? [];
+
+  async function handleSaveHomeLayout(
+    nextLayout: string[],
+    nextHidden: string[]
+  ) {
+    try {
+      const updatedCfg = await api.updateWorkspaceLayout(
+        nextLayout,
+        nextHidden
+      );
+      setSnapshot((prev) => (prev ? { ...prev, config: updatedCfg } : prev));
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  function handleMoveWidget(widgetId: string, delta: -1 | 1) {
+    const idx = homeLayout.indexOf(widgetId);
+    if (idx < 0) return;
+    const target = idx + delta;
+    if (target < 0 || target >= homeLayout.length) return;
+    const next = [...homeLayout];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    void handleSaveHomeLayout(next, hiddenWidgets);
+  }
+
+  function handleToggleWidget(widgetId: string) {
+    const isHidden = hiddenWidgets.includes(widgetId);
+    const nextHidden = isHidden
+      ? hiddenWidgets.filter((id) => id !== widgetId)
+      : [...hiddenWidgets, widgetId];
+    void handleSaveHomeLayout(homeLayout, nextHidden);
+  }
+
+  async function handleSeedStudios() {
+    setSeedingStudios(true);
+    setError(null);
+    setSeedNotice(null);
+    try {
+      const result = await api.seedDefaultStudios();
+      setSeedNotice(result.summary);
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSeedingStudios(false);
+    }
+  }
+
+  function openStudioAndRoom(studioId: string, roomId?: string | null) {
+    setActiveStudioId(studioId);
+    const st = studios.find((s) => s.id === studioId);
+    setActiveRoomId(roomId ?? st?.rooms[0]?.id ?? null);
+    setStudioTab("overview");
+    setConfirmDeleteStudio(null);
+  }
+
   if (loading) {
     return (
       <div className="app-shell">
@@ -287,6 +397,18 @@ export function App() {
 
       <main className="canvas">
         {error && <div className="error-banner">{error}</div>}
+        {seedNotice && (
+          <div className="notice-banner">
+            <span>{seedNotice}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setSeedNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {!activeStudio ? (
           <>
@@ -317,6 +439,22 @@ export function App() {
                 <button
                   type="button"
                   className="btn"
+                  disabled={seedingStudios}
+                  onClick={() => void handleSeedStudios()}
+                  title="Populate KDP, Roblox Games, and Anime Short Form Studio without overwriting existing studios"
+                >
+                  {seedingStudios ? "Seeding…" : "Seed Studios"}
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${customizingHome ? "btn-primary" : ""}`}
+                  onClick={() => setCustomizingHome((c) => !c)}
+                >
+                  {customizingHome ? "Done layout" : "Customize Home"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
                   onClick={() => setConnectOpen(true)}
                 >
                   Connect agent
@@ -331,95 +469,193 @@ export function App() {
               </div>
             </div>
 
-            <ActivityFeedPanel
-              feed={feed}
-              studios={studios}
-              sinceOnly={sinceOnly}
-              onToggleSinceOnly={(next) => {
-                setSinceOnly(next);
-                void refreshFeed(next);
-              }}
-              onMarkCaughtUp={async () => {
-                await api.markCaughtUp();
-                await refreshFeed(sinceOnly);
-              }}
-              onLogNote={async (summary, studioId) => {
-                await api.logHumanNote(summary, studioId);
-                await refreshFeed(sinceOnly);
-              }}
-              onSelectStudio={(id) => setActiveStudioId(id)}
-            />
-
-            <section>
-              <div className="section-header">
-                <h2 className="section-title">Studios</h2>
-                <span className="section-meta num">{studios.length}</span>
-              </div>
-
-              {studios.length === 0 ? (
-                <div className="empty-slot">
-                  <p>No studios yet. Create your first studio to organise rooms and agents.</p>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setStudioModal({ mode: "create" })}
-                  >
-                    Create first studio
-                  </button>
+            {customizingHome && (
+              <div className="card layout-editor-bar">
+                <div className="section-header" style={{ marginBottom: 8 }}>
+                  <h2 className="section-title">Home Widgets Layout</h2>
+                  <span className="feed-sub">
+                    Reorder or hide widgets — saved to{" "}
+                    <span className="mono-path">arachne.json</span>
+                  </span>
                 </div>
-              ) : (
-                <div className="grid-2">
-                  {studios.map((s) => {
-                    const studioAgentCount = approvedAgents.filter(
-                      (a) => a.studioId === s.id
-                    ).length;
+                <div className="layout-widget-list">
+                  {homeLayout.map((wid, idx) => {
+                    const hidden = hiddenWidgets.includes(wid);
                     return (
-                      <div key={s.id} className="studio-card">
-                        <button
-                          type="button"
-                          className="studio-card-btn"
-                          onClick={() => setActiveStudioId(s.id)}
-                        >
-                          <div className="card-title-row">
-                            <span
-                              className="studio-dot"
-                              style={{ backgroundColor: s.colour }}
-                            />
-                            <span>{s.name}</span>
-                          </div>
-                          <p className="card-desc">
-                            <span className="num">{s.rooms.length}</span>{" "}
-                            {s.rooms.length === 1 ? "room" : "rooms"}
-                            {studioAgentCount > 0 && (
-                              <>
-                                {" "}
-                                · <span className="num">{studioAgentCount}</span>{" "}
-                                {studioAgentCount === 1 ? "agent" : "agents"}
-                              </>
-                            )}
-                          </p>
-                        </button>
-
-                        <div className="card-foot">
-                          <span className="mono-path">studios/{s.id}</span>
-                          <div className="row-actions">
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              onClick={() =>
-                                setStudioModal({ mode: "edit", studio: s })
-                              }
-                            >
-                              Edit
-                            </button>
-                          </div>
+                      <div key={wid} className="layout-widget-row">
+                        <span className={hidden ? "muted-strike" : ""}>
+                          {HOME_WIDGET_LABELS[wid] ?? wid}
+                        </span>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveWidget(wid, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={idx === homeLayout.length - 1}
+                            onClick={() => handleMoveWidget(wid, 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleToggleWidget(wid)}
+                          >
+                            {hidden ? "Show" : "Hide"}
+                          </button>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
-            </section>
+              </div>
+            )}
+
+            {homeLayout
+              .filter((wid) => !hiddenWidgets.includes(wid))
+              .map((wid) => {
+                if (wid === "spiderweb") {
+                  return (
+                    <SpiderwebCanvas
+                      key="spiderweb"
+                      graph={spiderweb}
+                      onSelectStudio={openStudioAndRoom}
+                    />
+                  );
+                }
+                if (wid === "ceo") {
+                  return (
+                    <CeoMorningReportPanel
+                      key="ceo"
+                      report={ceoReport}
+                      onSelectStudio={openStudioAndRoom}
+                      onOpenInbox={() => setInboxOpen(true)}
+                    />
+                  );
+                }
+                if (wid === "activity") {
+                  return (
+                    <ActivityFeedPanel
+                      key="activity"
+                      feed={feed}
+                      studios={studios}
+                      sinceOnly={sinceOnly}
+                      onToggleSinceOnly={(next) => {
+                        setSinceOnly(next);
+                        void refreshFeed(next);
+                      }}
+                      onMarkCaughtUp={async () => {
+                        await api.markCaughtUp();
+                        await refreshFeed(sinceOnly);
+                      }}
+                      onLogNote={async (summary, studioId) => {
+                        await api.logHumanNote(summary, studioId);
+                        await refreshFeed(sinceOnly);
+                      }}
+                      onSelectStudio={(id) => openStudioAndRoom(id)}
+                    />
+                  );
+                }
+                if (wid === "studios") {
+                  return (
+                    <section key="studios">
+                      <div className="section-header">
+                        <h2 className="section-title">Studios</h2>
+                        <span className="section-meta num">{studios.length}</span>
+                      </div>
+
+                      {studios.length === 0 ? (
+                        <div className="empty-slot">
+                          <p>
+                            No studios yet. Seed your KDP, Roblox Games, and Anime Short Form Studio workspace in one click, or create a custom studio.
+                          </p>
+                          <div className="row-actions" style={{ justifyContent: "center" }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={seedingStudios}
+                              onClick={() => void handleSeedStudios()}
+                            >
+                              {seedingStudios ? "Seeding…" : "Seed Studios (KDP, Roblox, Anime)"}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => setStudioModal({ mode: "create" })}
+                            >
+                              Create custom studio
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid-2">
+                          {studios.map((s) => {
+                            const studioAgentCount = approvedAgents.filter(
+                              (a) => a.studioId === s.id
+                            ).length;
+                            return (
+                              <div key={s.id} className="studio-card">
+                                <button
+                                  type="button"
+                                  className="studio-card-btn"
+                                  onClick={() => openStudioAndRoom(s.id)}
+                                >
+                                  <div className="card-title-row">
+                                    <span
+                                      className="studio-dot"
+                                      style={{ backgroundColor: s.colour }}
+                                    />
+                                    <span>{s.name}</span>
+                                  </div>
+                                  <p className="card-desc">
+                                    <span className="num">{s.rooms.length}</span>{" "}
+                                    {s.rooms.length === 1 ? "room" : "rooms"}
+                                    {studioAgentCount > 0 && (
+                                      <>
+                                        {" "}
+                                        ·{" "}
+                                        <span className="num">
+                                          {studioAgentCount}
+                                        </span>{" "}
+                                        {studioAgentCount === 1
+                                          ? "agent"
+                                          : "agents"}
+                                      </>
+                                    )}
+                                  </p>
+                                </button>
+
+                                <div className="card-foot">
+                                  <span className="mono-path">studios/{s.id}</span>
+                                  <div className="row-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-ghost"
+                                      onClick={() =>
+                                        setStudioModal({ mode: "edit", studio: s })
+                                      }
+                                    >
+                                      Edit
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                }
+                return null;
+              })}
           </>
         ) : (
           <>
