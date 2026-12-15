@@ -1,0 +1,442 @@
+use crate::models::{AppSettings, ArachneConfig, Room, Studio, StudioWithRooms, WorkspaceSnapshot};
+use chrono::Utc;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+
+fn now_iso() -> String {
+    Utc::now().to_rfc3339()
+}
+
+pub fn validate_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(format!("Invalid identifier: {id}"));
+    }
+    Ok(())
+}
+
+pub fn slugify(input: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = true;
+    for c in input.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            prev_dash = false;
+        } else if !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "untitled".to_string()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+fn unique_slug(parent: &Path, base_name: &str) -> String {
+    let base = slugify(base_name);
+    if !parent.join(&base).exists() {
+        return base;
+    }
+    let mut i = 2;
+    loop {
+        let candidate = format!("{base}-{i}");
+        if !parent.join(&candidate).exists() {
+            return candidate;
+        }
+        i += 1;
+    }
+}
+
+fn write_json_pretty<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let body = serde_json::to_string_pretty(value)
+        .map_err(|e| format!("Failed to serialize {}: {e}", path.display()))?;
+    fs::write(path, format!("{body}\n"))
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let raw =
+        fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|e| format!("Failed to parse {}: {e}", path.display()))
+}
+
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Failed to resolve app config dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create app config dir: {e}"))?;
+    Ok(dir.join("settings.json"))
+}
+
+pub fn load_saved_workspace_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let file = settings_file(app)?;
+    if file.exists() {
+        if let Ok(settings) = read_json::<AppSettings>(&file) {
+            if let Some(p) = settings.workspace_path {
+                let pb = PathBuf::from(p);
+                if !pb.as_os_str().is_empty() {
+                    return Ok(pb);
+                }
+            }
+        }
+    }
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|e| format!("Failed to resolve home dir: {e}"))?;
+    Ok(home.join("Arachne"))
+}
+
+pub fn save_workspace_path(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let file = settings_file(app)?;
+    let settings = AppSettings {
+        workspace_path: Some(path.to_string_lossy().to_string()),
+    };
+    write_json_pretty(&file, &settings)
+}
+
+pub fn ensure_workspace_initialized(root: &Path) -> Result<ArachneConfig, String> {
+    fs::create_dir_all(root).map_err(|e| format!("Failed to create workspace {}: {e}", root.display()))?;
+    for sub in ["studios", "agents", "skills", "themes", "presets"] {
+        fs::create_dir_all(root.join(sub))
+            .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
+    }
+
+    let activity_log = root.join("activity.log.jsonl");
+    if !activity_log.exists() {
+        fs::write(&activity_log, "")
+            .map_err(|e| format!("Failed to create activity.log.jsonl: {e}"))?;
+    }
+
+    let config_path = root.join("arachne.json");
+    if config_path.exists() {
+        let mut cfg: ArachneConfig = read_json(&config_path)?;
+        cfg.last_opened_at = Some(now_iso());
+        write_json_pretty(&config_path, &cfg)?;
+        Ok(cfg)
+    } else {
+        let workspace_name = root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Arachne")
+            .to_string();
+        let cfg = ArachneConfig {
+            version: 1,
+            workspace_name,
+            preset: "pixel-office".to_string(),
+            layout: vec!["since-you-were-gone".to_string(), "studios-overview".to_string()],
+            last_opened_at: Some(now_iso()),
+            last_closed_at: None,
+        };
+        write_json_pretty(&config_path, &cfg)?;
+        Ok(cfg)
+    }
+}
+
+fn read_rooms(studio_dir: &Path) -> Result<Vec<Room>, String> {
+    let rooms_dir = studio_dir.join("rooms");
+    if !rooms_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut rooms = Vec::new();
+    let entries =
+        fs::read_dir(&rooms_dir).map_err(|e| format!("Failed to list rooms dir: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let room_file = path.join("room.json");
+            if room_file.exists() {
+                if let Ok(room) = read_json::<Room>(&room_file) {
+                    rooms.push(room);
+                }
+            }
+        }
+    }
+    rooms.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.name.cmp(&b.name)));
+    Ok(rooms)
+}
+
+pub fn read_workspace_snapshot(root: &Path) -> Result<WorkspaceSnapshot, String> {
+    let config_path = root.join("arachne.json");
+    let config: ArachneConfig = if config_path.exists() {
+        read_json(&config_path)?
+    } else {
+        ensure_workspace_initialized(root)?
+    };
+
+    let studios_dir = root.join("studios");
+    let mut studios = Vec::new();
+    if studios_dir.exists() {
+        let entries =
+            fs::read_dir(&studios_dir).map_err(|e| format!("Failed to list studios dir: {e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let studio_file = path.join("studio.json");
+                if studio_file.exists() {
+                    if let Ok(studio) = read_json::<Studio>(&studio_file) {
+                        let rooms = read_rooms(&path)?;
+                        studios.push(StudioWithRooms { studio, rooms });
+                    }
+                }
+            }
+        }
+    }
+    studios.sort_by(|a, b| {
+        a.studio
+            .created_at
+            .cmp(&b.studio.created_at)
+            .then(a.studio.name.cmp(&b.studio.name))
+    });
+
+    Ok(WorkspaceSnapshot {
+        workspace_path: root.to_string_lossy().to_string(),
+        config,
+        studios,
+    })
+}
+
+pub fn create_studio(
+    root: &Path,
+    name: String,
+    icon: String,
+    colour: String,
+) -> Result<StudioWithRooms, String> {
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Studio name cannot be empty".to_string());
+    }
+    let studios_dir = root.join("studios");
+    fs::create_dir_all(&studios_dir).map_err(|e| format!("Failed to create studios dir: {e}"))?;
+
+    let id = unique_slug(&studios_dir, &clean_name);
+    let studio_dir = studios_dir.join(&id);
+    fs::create_dir_all(&studio_dir).map_err(|e| format!("Failed to create studio dir: {e}"))?;
+    for sub in ["brain", "rooms", "showcase"] {
+        fs::create_dir_all(studio_dir.join(sub))
+            .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
+    }
+    write_json_pretty(
+        &studio_dir.join("showcase").join("showcase.json"),
+        &serde_json::json!({ "items": [] }),
+    )?;
+
+    let ts = now_iso();
+    let studio = Studio {
+        id,
+        name: clean_name,
+        icon: if icon.trim().is_empty() {
+            "layers".to_string()
+        } else {
+            icon.trim().to_string()
+        },
+        colour: if colour.trim().is_empty() {
+            "#247b50".to_string()
+        } else {
+            colour.trim().to_string()
+        },
+        checklist_questions: Vec::new(),
+        toolbelt: Vec::new(),
+        created_at: ts.clone(),
+        updated_at: ts,
+    };
+    write_json_pretty(&studio_dir.join("studio.json"), &studio)?;
+
+    Ok(StudioWithRooms {
+        studio,
+        rooms: Vec::new(),
+    })
+}
+
+pub fn update_studio(
+    root: &Path,
+    id: String,
+    name: String,
+    icon: String,
+    colour: String,
+) -> Result<Studio, String> {
+    validate_id(&id)?;
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Studio name cannot be empty".to_string());
+    }
+    let studio_file = root.join("studios").join(&id).join("studio.json");
+    let mut studio: Studio = read_json(&studio_file)?;
+    studio.name = clean_name;
+    if !icon.trim().is_empty() {
+        studio.icon = icon.trim().to_string();
+    }
+    if !colour.trim().is_empty() {
+        studio.colour = colour.trim().to_string();
+    }
+    studio.updated_at = now_iso();
+    write_json_pretty(&studio_file, &studio)?;
+    Ok(studio)
+}
+
+pub fn delete_studio(root: &Path, id: String) -> Result<(), String> {
+    validate_id(&id)?;
+    let studio_dir = root.join("studios").join(&id);
+    if !studio_dir.exists() {
+        return Err(format!("Studio '{id}' does not exist"));
+    }
+    fs::remove_dir_all(&studio_dir).map_err(|e| format!("Failed to delete studio '{id}': {e}"))
+}
+
+pub fn create_room(
+    root: &Path,
+    studio_id: String,
+    name: String,
+    description: String,
+) -> Result<Room, String> {
+    validate_id(&studio_id)?;
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Room name cannot be empty".to_string());
+    }
+    let studio_dir = root.join("studios").join(&studio_id);
+    if !studio_dir.exists() {
+        return Err(format!("Studio '{studio_id}' does not exist"));
+    }
+    let rooms_dir = studio_dir.join("rooms");
+    fs::create_dir_all(&rooms_dir).map_err(|e| format!("Failed to create rooms dir: {e}"))?;
+
+    let id = unique_slug(&rooms_dir, &clean_name);
+    let room_dir = rooms_dir.join(&id);
+    fs::create_dir_all(&room_dir).map_err(|e| format!("Failed to create room dir: {e}"))?;
+    for sub in ["notes", "showcase"] {
+        fs::create_dir_all(room_dir.join(sub))
+            .map_err(|e| format!("Failed to create {sub}/: {e}"))?;
+    }
+    write_json_pretty(&room_dir.join("canvas.json"), &serde_json::json!({ "cards": [] }))?;
+
+    let ts = now_iso();
+    let room = Room {
+        id,
+        name: clean_name,
+        description: description.trim().to_string(),
+        style: "pixel-office".to_string(),
+        created_at: ts.clone(),
+        updated_at: ts,
+    };
+    write_json_pretty(&room_dir.join("room.json"), &room)?;
+    Ok(room)
+}
+
+pub fn update_room(
+    root: &Path,
+    studio_id: String,
+    room_id: String,
+    name: String,
+    description: String,
+) -> Result<Room, String> {
+    validate_id(&studio_id)?;
+    validate_id(&room_id)?;
+    let clean_name = name.trim().to_string();
+    if clean_name.is_empty() {
+        return Err("Room name cannot be empty".to_string());
+    }
+    let room_file = root
+        .join("studios")
+        .join(&studio_id)
+        .join("rooms")
+        .join(&room_id)
+        .join("room.json");
+    let mut room: Room = read_json(&room_file)?;
+    room.name = clean_name;
+    room.description = description.trim().to_string();
+    room.updated_at = now_iso();
+    write_json_pretty(&room_file, &room)?;
+    Ok(room)
+}
+
+pub fn delete_room(root: &Path, studio_id: String, room_id: String) -> Result<(), String> {
+    validate_id(&studio_id)?;
+    validate_id(&room_id)?;
+    let room_dir = root
+        .join("studios")
+        .join(&studio_id)
+        .join("rooms")
+        .join(&room_id);
+    if !room_dir.exists() {
+        return Err(format!("Room '{room_id}' does not exist"));
+    }
+    fs::remove_dir_all(&room_dir).map_err(|e| format!("Failed to delete room '{room_id}': {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_init_and_studios_rooms_crud() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arachne-test-{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let cfg = ensure_workspace_initialized(&tmp).expect("init workspace");
+        assert_eq!(cfg.version, 1);
+        assert!(tmp.join("arachne.json").exists());
+        assert!(tmp.join("activity.log.jsonl").exists());
+        assert!(tmp.join("studios").is_dir());
+        assert!(tmp.join("agents").is_dir());
+
+        let studio = create_studio(&tmp, "KDP Publishing".into(), "book".into(), "#247b50".into())
+            .expect("create studio");
+        assert_eq!(studio.studio.id, "kdp-publishing");
+        assert!(tmp.join("studios/kdp-publishing/studio.json").exists());
+        assert!(tmp.join("studios/kdp-publishing/brain").is_dir());
+
+        let updated_studio = update_studio(
+            &tmp,
+            studio.studio.id.clone(),
+            "KDP".into(),
+            "book".into(),
+            "#2563eb".into(),
+        )
+        .expect("update studio");
+        assert_eq!(updated_studio.name, "KDP");
+
+        let room = create_room(
+            &tmp,
+            studio.studio.id.clone(),
+            "Research".into(),
+            "Niche & keyword research".into(),
+        )
+        .expect("create room");
+        assert_eq!(room.id, "research");
+        assert!(tmp.join("studios/kdp-publishing/rooms/research/room.json").exists());
+        assert!(tmp.join("studios/kdp-publishing/rooms/research/canvas.json").exists());
+
+        let updated_room = update_room(
+            &tmp,
+            studio.studio.id.clone(),
+            room.id.clone(),
+            "Market Research".into(),
+            "Updated purpose".into(),
+        )
+        .expect("update room");
+        assert_eq!(updated_room.name, "Market Research");
+
+        let snap = read_workspace_snapshot(&tmp).expect("snapshot");
+        assert_eq!(snap.studios.len(), 1);
+        assert_eq!(snap.studios[0].rooms.len(), 1);
+
+        delete_room(&tmp, studio.studio.id.clone(), room.id).expect("delete room");
+        delete_studio(&tmp, studio.studio.id).expect("delete studio");
+        let snap_after = read_workspace_snapshot(&tmp).expect("snapshot after delete");
+        assert!(snap_after.studios.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
