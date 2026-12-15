@@ -893,6 +893,134 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
 
             created_studios.push(spec.id.to_string());
         }
+
+        // Seed central CEO Operations Board idempotently (only if missing or empty)
+        let board_path = root.join("board.json");
+        let needs_board_seed = if board_path.exists() {
+            crate::workspace::read_json::<CanvasBoard>(&board_path)
+                .map(|b| b.cards.is_empty())
+                .unwrap_or(false)
+        } else {
+            true
+        };
+        if needs_board_seed {
+            let central_board = CanvasBoard {
+                cards: vec![
+                    CanvasCard {
+                        id: "crd-central-hub".to_string(),
+                        card_type: "text".to_string(),
+                        title: "Master Focus — CEO Hub".to_string(),
+                        text: Some(
+                            "Cross-studio priorities, approvals, and weekly shipping cadence across all 3 Claude studios."
+                                .to_string(),
+                        ),
+                        image: None,
+                        link: None,
+                        x: 40.0,
+                        y: 170.0,
+                        width: 240.0,
+                        height: 150.0,
+                        colour: "#2dd4bf".to_string(),
+                        author: "seed".to_string(),
+                        created_at: ts.clone(),
+                        updated_at: ts.clone(),
+                    },
+                    CanvasCard {
+                        id: "crd-central-kdp".to_string(),
+                        card_type: "text".to_string(),
+                        title: "KDP Publishing".to_string(),
+                        text: Some(
+                            "6 books live -> 30–50 target. Finish She Never Left the House ch. 6–7 QA + launch Paperback & Kindle."
+                                .to_string(),
+                        ),
+                        image: None,
+                        link: None,
+                        x: 380.0,
+                        y: 20.0,
+                        width: 250.0,
+                        height: 145.0,
+                        colour: "#247b50".to_string(),
+                        author: "seed".to_string(),
+                        created_at: ts.clone(),
+                        updated_at: ts.clone(),
+                    },
+                    CanvasCard {
+                        id: "crd-central-roblox".to_string(),
+                        card_type: "text".to_string(),
+                        title: "Roblox Games".to_string(),
+                        text: Some(
+                            "Run Zones 1–5 deterministic combat sims, pack <=1024px sprites, verify 360x640 UI & ProcessReceipt."
+                                .to_string(),
+                        ),
+                        image: None,
+                        link: None,
+                        x: 380.0,
+                        y: 185.0,
+                        width: 250.0,
+                        height: 145.0,
+                        colour: "#2563eb".to_string(),
+                        author: "seed".to_string(),
+                        created_at: ts.clone(),
+                        updated_at: ts.clone(),
+                    },
+                    CanvasCard {
+                        id: "crd-central-anime".to_string(),
+                        card_type: "text".to_string(),
+                        title: "Anime Short Form Studio".to_string(),
+                        text: Some(
+                            "30-Short No-Repeat Queue -> Remotion 1080x1920 Scene Kit -> Kokoro am_puck -> -14 LUFS Prague slots."
+                                .to_string(),
+                        ),
+                        image: None,
+                        link: None,
+                        x: 380.0,
+                        y: 350.0,
+                        width: 250.0,
+                        height: 145.0,
+                        colour: "#be123c".to_string(),
+                        author: "seed".to_string(),
+                        created_at: ts.clone(),
+                        updated_at: ts.clone(),
+                    },
+                ],
+                edges: vec![
+                    CanvasEdge {
+                        id: "edg-central-kdp".to_string(),
+                        from_card: "crd-central-hub".to_string(),
+                        from_side: "right".to_string(),
+                        to_card: "crd-central-kdp".to_string(),
+                        to_side: "left".to_string(),
+                        label: "editorial QA".to_string(),
+                        colour: "#247b50".to_string(),
+                        style: "solid".to_string(),
+                        created_at: ts.clone(),
+                    },
+                    CanvasEdge {
+                        id: "edg-central-roblox".to_string(),
+                        from_card: "crd-central-hub".to_string(),
+                        from_side: "right".to_string(),
+                        to_card: "crd-central-roblox".to_string(),
+                        to_side: "left".to_string(),
+                        label: "balance & launch".to_string(),
+                        colour: "#2563eb".to_string(),
+                        style: "solid".to_string(),
+                        created_at: ts.clone(),
+                    },
+                    CanvasEdge {
+                        id: "edg-central-anime".to_string(),
+                        from_card: "crd-central-hub".to_string(),
+                        from_side: "right".to_string(),
+                        to_card: "crd-central-anime".to_string(),
+                        to_side: "left".to_string(),
+                        label: "daily Shorts".to_string(),
+                        colour: "#be123c".to_string(),
+                        style: "solid".to_string(),
+                        created_at: ts.clone(),
+                    },
+                ],
+            };
+            write_json_atomic(&board_path, &central_board)?;
+        }
     }
 
     let summary = if created_studios.is_empty() {
@@ -1064,6 +1192,10 @@ mod tests {
             crate::content::get_canvas(&tmp, "roblox-games", "design-balance").unwrap();
         assert_eq!(roblox_canvas.cards.len(), 2);
         assert_eq!(roblox_canvas.edges.len(), 1);
+
+        let central = crate::content::get_central_board(&tmp).unwrap();
+        assert_eq!(central.cards.len(), 4);
+        assert_eq!(central.edges.len(), 3);
 
         let _ = fs::remove_dir_all(&tmp);
     }

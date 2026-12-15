@@ -35,7 +35,10 @@ export async function resolveMediaUrl(
   const key = `${studioId}:${roomId ?? ""}:${src}`;
   const cached = mediaCache.get(key);
   if (cached) return cached;
-  const dataUrl = await api.readWorkspaceMedia(studioId, src, roomId);
+  const dataUrl =
+    studioId === "__central__"
+      ? await api.readCentralMedia(src)
+      : await api.readWorkspaceMedia(studioId, src, roomId);
   mediaCache.set(key, dataUrl);
   return dataUrl;
 }

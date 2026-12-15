@@ -3,6 +3,7 @@ import { Studio } from "../types";
 interface TopBarProps {
   studios: Studio[];
   activeStudioId: string | null;
+  activeCentralBoard: boolean;
   activePresetName: string;
   theme: "dark" | "light";
   unreadByStudio: Record<string, number>;
@@ -10,6 +11,7 @@ interface TopBarProps {
   mcpRunning: boolean;
   workspacePath: string;
   onSelectHome: () => void;
+  onSelectCentralBoard: () => void;
   onSelectStudio: (id: string) => void;
   onNewStudio: () => void;
   onOpenPresets: () => void;
@@ -28,6 +30,7 @@ function compactPath(fullPath: string): string {
 export function TopBar({
   studios,
   activeStudioId,
+  activeCentralBoard,
   activePresetName,
   theme,
   unreadByStudio,
@@ -35,6 +38,7 @@ export function TopBar({
   mcpRunning,
   workspacePath,
   onSelectHome,
+  onSelectCentralBoard,
   onSelectStudio,
   onNewStudio,
   onOpenPresets,
@@ -74,10 +78,21 @@ export function TopBar({
 
         <button
           type="button"
-          className={`studio-tab ${activeStudioId === null ? "active" : ""}`}
+          className={`studio-tab ${
+            activeStudioId === null && !activeCentralBoard ? "active" : ""
+          }`}
           onClick={onSelectHome}
         >
           Home
+        </button>
+
+        <button
+          type="button"
+          className={`studio-tab ${activeCentralBoard ? "active" : ""}`}
+          onClick={onSelectCentralBoard}
+          title="Central workspace board (board.json)"
+        >
+          Board
         </button>
       </div>
 

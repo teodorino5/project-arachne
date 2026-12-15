@@ -302,12 +302,16 @@ fn canvas_file_path(root: &Path, studio_id: &str, room_id: &str) -> Result<PathB
         .join("canvas.json"))
 }
 
-pub fn get_canvas(root: &Path, studio_id: &str, room_id: &str) -> Result<CanvasBoard, String> {
-    let path = canvas_file_path(root, studio_id, room_id)?;
+fn get_canvas_at(path: &Path) -> Result<CanvasBoard, String> {
     if !path.exists() {
         return Ok(CanvasBoard::default());
     }
-    read_json(&path)
+    read_json(path)
+}
+
+pub fn get_canvas(root: &Path, studio_id: &str, room_id: &str) -> Result<CanvasBoard, String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    get_canvas_at(&path)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -367,21 +371,15 @@ pub fn pin_canvas_card(
     Ok(card)
 }
 
-pub fn upsert_canvas_card(
-    root: &Path,
-    studio_id: &str,
-    room_id: &str,
-    mut card: CanvasCard,
-) -> Result<CanvasCard, String> {
+fn upsert_canvas_card_at(path: &Path, mut card: CanvasCard) -> Result<CanvasCard, String> {
     if !matches!(card.card_type.as_str(), "text" | "image" | "link") {
         return Err(format!("Invalid canvas card type '{}'", card.card_type));
     }
-    let path = canvas_file_path(root, studio_id, room_id)?;
     let _guard = workspace_write_lock()
         .lock()
         .map_err(|_| "Workspace write lock poisoned".to_string())?;
     let mut board: CanvasBoard = if path.exists() {
-        read_json(&path)?
+        read_json(path)?
     } else {
         CanvasBoard::default()
     };
@@ -402,8 +400,37 @@ pub fn upsert_canvas_card(
         }
         board.cards.push(card.clone());
     }
-    write_json_atomic(&path, &board)?;
+    write_json_atomic(path, &board)?;
     Ok(card)
+}
+
+pub fn upsert_canvas_card(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    card: CanvasCard,
+) -> Result<CanvasCard, String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    upsert_canvas_card_at(&path, card)
+}
+
+fn delete_canvas_card_at(path: &Path, card_id: &str) -> Result<(), String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !path.exists() {
+        return Err(format!("Canvas card '{card_id}' not found"));
+    }
+    let mut board: CanvasBoard = read_json(path)?;
+    let before = board.cards.len();
+    board.cards.retain(|c| c.id != card_id);
+    if board.cards.len() == before {
+        return Err(format!("Canvas card '{card_id}' not found"));
+    }
+    board
+        .edges
+        .retain(|e| e.from_card != card_id && e.to_card != card_id);
+    write_json_atomic(path, &board)
 }
 
 pub fn delete_canvas_card(
@@ -413,30 +440,10 @@ pub fn delete_canvas_card(
     card_id: &str,
 ) -> Result<(), String> {
     let path = canvas_file_path(root, studio_id, room_id)?;
-    let _guard = workspace_write_lock()
-        .lock()
-        .map_err(|_| "Workspace write lock poisoned".to_string())?;
-    if !path.exists() {
-        return Err(format!("Canvas card '{card_id}' not found"));
-    }
-    let mut board: CanvasBoard = read_json(&path)?;
-    let before = board.cards.len();
-    board.cards.retain(|c| c.id != card_id);
-    if board.cards.len() == before {
-        return Err(format!("Canvas card '{card_id}' not found"));
-    }
-    board
-        .edges
-        .retain(|e| e.from_card != card_id && e.to_card != card_id);
-    write_json_atomic(&path, &board)
+    delete_canvas_card_at(&path, card_id)
 }
 
-pub fn upsert_canvas_edge(
-    root: &Path,
-    studio_id: &str,
-    room_id: &str,
-    mut edge: CanvasEdge,
-) -> Result<CanvasEdge, String> {
+fn upsert_canvas_edge_at(path: &Path, mut edge: CanvasEdge) -> Result<CanvasEdge, String> {
     let from_id = edge.from_card.trim().to_string();
     let to_id = edge.to_card.trim().to_string();
     if from_id.is_empty() || to_id.is_empty() {
@@ -474,12 +481,11 @@ pub fn upsert_canvas_edge(
         ));
     }
 
-    let path = canvas_file_path(root, studio_id, room_id)?;
     let _guard = workspace_write_lock()
         .lock()
         .map_err(|_| "Workspace write lock poisoned".to_string())?;
     let mut board: CanvasBoard = if path.exists() {
-        read_json(&path)?
+        read_json(path)?
     } else {
         CanvasBoard::default()
     };
@@ -505,8 +511,34 @@ pub fn upsert_canvas_edge(
         }
         board.edges.push(edge.clone());
     }
-    write_json_atomic(&path, &board)?;
+    write_json_atomic(path, &board)?;
     Ok(edge)
+}
+
+pub fn upsert_canvas_edge(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    edge: CanvasEdge,
+) -> Result<CanvasEdge, String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    upsert_canvas_edge_at(&path, edge)
+}
+
+fn delete_canvas_edge_at(path: &Path, edge_id: &str) -> Result<(), String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !path.exists() {
+        return Err(format!("Canvas edge '{edge_id}' not found"));
+    }
+    let mut board: CanvasBoard = read_json(path)?;
+    let before = board.edges.len();
+    board.edges.retain(|e| e.id != edge_id);
+    if board.edges.len() == before {
+        return Err(format!("Canvas edge '{edge_id}' not found"));
+    }
+    write_json_atomic(path, &board)
 }
 
 pub fn delete_canvas_edge(
@@ -516,19 +548,27 @@ pub fn delete_canvas_edge(
     edge_id: &str,
 ) -> Result<(), String> {
     let path = canvas_file_path(root, studio_id, room_id)?;
-    let _guard = workspace_write_lock()
-        .lock()
-        .map_err(|_| "Workspace write lock poisoned".to_string())?;
-    if !path.exists() {
-        return Err(format!("Canvas edge '{edge_id}' not found"));
-    }
-    let mut board: CanvasBoard = read_json(&path)?;
-    let before = board.edges.len();
-    board.edges.retain(|e| e.id != edge_id);
-    if board.edges.len() == before {
-        return Err(format!("Canvas edge '{edge_id}' not found"));
-    }
-    write_json_atomic(&path, &board)
+    delete_canvas_edge_at(&path, edge_id)
+}
+
+pub fn get_central_board(root: &Path) -> Result<CanvasBoard, String> {
+    get_canvas_at(&root.join("board.json"))
+}
+
+pub fn upsert_central_card(root: &Path, card: CanvasCard) -> Result<CanvasCard, String> {
+    upsert_canvas_card_at(&root.join("board.json"), card)
+}
+
+pub fn delete_central_card(root: &Path, card_id: &str) -> Result<(), String> {
+    delete_canvas_card_at(&root.join("board.json"), card_id)
+}
+
+pub fn upsert_central_edge(root: &Path, edge: CanvasEdge) -> Result<CanvasEdge, String> {
+    upsert_canvas_edge_at(&root.join("board.json"), edge)
+}
+
+pub fn delete_central_edge(root: &Path, edge_id: &str) -> Result<(), String> {
+    delete_canvas_edge_at(&root.join("board.json"), edge_id)
 }
 
 const MAX_MEDIA_BYTES: usize = 20 * 1024 * 1024;
@@ -686,6 +726,32 @@ pub fn read_workspace_media(
         }
     };
 
+    let meta = fs::metadata(&target).map_err(|e| format!("Failed to stat media: {e}"))?;
+    if meta.len() as usize > MAX_MEDIA_BYTES {
+        return Err("Media file exceeds 20 MB limit".to_string());
+    }
+    let bytes = fs::read(&target).map_err(|e| format!("Failed to read media file: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+pub fn import_central_media(root: &Path, source_path: &str) -> Result<ImportedMedia, String> {
+    let media_dir = root.join("media");
+    import_media_into_dir(source_path, &media_dir, "media")
+}
+
+pub fn read_central_media(root: &Path, relative_path: &str) -> Result<String, String> {
+    let clean_rel = validate_showcase_rel_path(relative_path)?;
+    let ext = clean_rel
+        .extension()
+        .and_then(|e| e.to_str())
+        .ok_or_else(|| format!("Media path missing extension: '{relative_path}'"))?;
+    let mime = media_mime_from_ext(ext)
+        .ok_or_else(|| format!("Unsupported media type '.{ext}' for '{relative_path}'"))?;
+
+    let target = root.join(&clean_rel);
+    if !target.exists() || !target.is_file() {
+        return Err(format!("Central media file not found: '{relative_path}'"));
+    }
     let meta = fs::metadata(&target).map_err(|e| format!("Failed to stat media: {e}"))?;
     if meta.len() as usize > MAX_MEDIA_BYTES {
         return Err("Media file exceeds 20 MB limit".to_string());
@@ -1279,6 +1345,91 @@ mod tests {
         // Path traversal rejected
         assert!(read_workspace_media(&tmp, &st.studio.id, Some(&rm.id), "../studio.json").is_err());
         assert!(read_workspace_media(&tmp, &st.studio.id, Some(&rm.id), "/etc/passwd").is_err());
+
+        // Central workspace board CRUD + cascade delete + central media
+        assert!(get_central_board(&tmp).unwrap().cards.is_empty());
+        let cc1 = upsert_central_card(
+            &tmp,
+            CanvasCard {
+                id: String::new(),
+                card_type: "text".into(),
+                title: "CEO Hub".into(),
+                text: Some("Top focus".into()),
+                image: None,
+                link: None,
+                x: 40.0,
+                y: 40.0,
+                width: 220.0,
+                height: 140.0,
+                colour: "#2dd4bf".into(),
+                author: "human".into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
+        let cc2 = upsert_central_card(
+            &tmp,
+            CanvasCard {
+                id: String::new(),
+                card_type: "text".into(),
+                title: "KDP".into(),
+                text: None,
+                image: None,
+                link: None,
+                x: 340.0,
+                y: 40.0,
+                width: 220.0,
+                height: 140.0,
+                colour: "#247b50".into(),
+                author: "human".into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
+        )
+        .unwrap();
+        let ce = upsert_central_edge(
+            &tmp,
+            CanvasEdge {
+                id: String::new(),
+                from_card: cc1.id.clone(),
+                from_side: "right".into(),
+                to_card: cc2.id.clone(),
+                to_side: "left".into(),
+                label: "priority".into(),
+                colour: "#2dd4bf".into(),
+                style: "solid".into(),
+                created_at: String::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(get_central_board(&tmp).unwrap().edges.len(), 1);
+        delete_central_edge(&tmp, &ce.id).unwrap();
+        assert!(get_central_board(&tmp).unwrap().edges.is_empty());
+        upsert_central_edge(
+            &tmp,
+            CanvasEdge {
+                id: String::new(),
+                from_card: cc1.id.clone(),
+                from_side: "auto".into(),
+                to_card: cc2.id.clone(),
+                to_side: "auto".into(),
+                label: "cascade".into(),
+                colour: String::new(),
+                style: "dashed".into(),
+                created_at: String::new(),
+            },
+        )
+        .unwrap();
+        delete_central_card(&tmp, &cc1.id).unwrap();
+        let central_after = get_central_board(&tmp).unwrap();
+        assert_eq!(central_after.cards.len(), 1);
+        assert!(central_after.edges.is_empty());
+
+        let cm = import_central_media(&tmp, src_svg.to_str().unwrap()).unwrap();
+        assert!(cm.relative_path.starts_with("media/"));
+        assert_eq!(read_central_media(&tmp, &cm.relative_path).unwrap(), cm.data_url);
+        assert!(read_central_media(&tmp, "../arachne.json").is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

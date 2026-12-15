@@ -892,6 +892,131 @@ fn read_workspace_media(
 }
 
 #[tauri::command]
+fn get_central_board(state: State<'_, AppState>) -> Result<CanvasBoard, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::get_central_board(&root)
+}
+
+#[tauri::command]
+fn upsert_central_card(
+    state: State<'_, AppState>,
+    card: CanvasCard,
+) -> Result<CanvasCard, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::upsert_central_card(&root, card)
+}
+
+#[tauri::command]
+fn delete_central_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_central_card(&root, &card_id)?;
+    log_and_emit(
+        &app,
+        &root,
+        "board.card_deleted",
+        None,
+        None,
+        format!("Removed central board card {card_id}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn upsert_central_edge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    edge: CanvasEdge,
+) -> Result<CanvasEdge, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let saved = content::upsert_central_edge(&root, edge)?;
+    log_and_emit(
+        &app,
+        &root,
+        "board.edge_upserted",
+        None,
+        None,
+        if saved.label.trim().is_empty() {
+            format!("Connected central board cards {} -> {}", saved.from_card, saved.to_card)
+        } else {
+            format!("Connected central board cards ({})", saved.label.trim())
+        },
+        None,
+    );
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_central_edge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    edge_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_central_edge(&root, &edge_id)?;
+    log_and_emit(
+        &app,
+        &root,
+        "board.edge_deleted",
+        None,
+        None,
+        format!("Removed central board connection {edge_id}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn import_central_media(
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<ImportedMedia, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::import_central_media(&root, &source_path)
+}
+
+#[tauri::command]
+fn read_central_media(
+    state: State<'_, AppState>,
+    relative_path: String,
+) -> Result<String, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::read_central_media(&root, &relative_path)
+}
+
+#[tauri::command]
 fn get_showcase(
     state: State<'_, AppState>,
     studio_id: String,
@@ -1279,6 +1404,13 @@ pub fn run() {
             import_canvas_media,
             import_showcase_media,
             read_workspace_media,
+            get_central_board,
+            upsert_central_card,
+            delete_central_card,
+            upsert_central_edge,
+            delete_central_edge,
+            import_central_media,
+            read_central_media,
             get_showcase,
             pin_showcase_item,
             delete_showcase_item,

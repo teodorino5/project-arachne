@@ -104,6 +104,7 @@ export function App() {
     }
   }, [theme]);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
+  const [activeCentralBoard, setActiveCentralBoard] = useState(false);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [studioTab, setStudioTab] = useState<StudioTab>("overview");
   const [loading, setLoading] = useState(true);
@@ -419,6 +420,7 @@ export function App() {
   }
 
   function openStudioAndRoom(studioId: string, roomId?: string | null) {
+    setActiveCentralBoard(false);
     setActiveStudioId(studioId);
     const st = studios.find((s) => s.id === studioId);
     setActiveRoomId(roomId ?? st?.rooms[0]?.id ?? null);
@@ -441,6 +443,7 @@ export function App() {
       <TopBar
         studios={studios}
         activeStudioId={activeStudio?.id ?? null}
+        activeCentralBoard={activeCentralBoard}
         activePresetName={activePreset?.name ?? "Pixel Office v1"}
         theme={theme}
         unreadByStudio={feed?.unreadByStudio ?? {}}
@@ -448,11 +451,19 @@ export function App() {
         mcpRunning={mcpStatus?.running ?? false}
         workspacePath={snapshot?.workspacePath ?? ""}
         onSelectHome={() => {
+          setActiveCentralBoard(false);
+          setActiveStudioId(null);
+          setActiveRoomId(null);
+          setConfirmDeleteStudio(null);
+        }}
+        onSelectCentralBoard={() => {
+          setActiveCentralBoard(true);
           setActiveStudioId(null);
           setActiveRoomId(null);
           setConfirmDeleteStudio(null);
         }}
         onSelectStudio={(id) => {
+          setActiveCentralBoard(false);
           setActiveStudioId(id);
           const nextStudio = studios.find((s) => s.id === id);
           setActiveRoomId(nextStudio?.rooms[0]?.id ?? null);
@@ -482,7 +493,9 @@ export function App() {
           </div>
         )}
 
-        {!activeStudio ? (
+        {activeCentralBoard ? (
+          <CanvasBoardPanel mode="central" />
+        ) : !activeStudio ? (
           <>
             <div className="page-header">
               <div>

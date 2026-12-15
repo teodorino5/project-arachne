@@ -17,8 +17,9 @@ import {
 } from "./MediaThumb";
 
 interface CanvasBoardPanelProps {
-  studioId: string;
-  room: Room | null;
+  mode?: "room" | "central";
+  studioId?: string;
+  room?: Room | null;
 }
 
 const CARD_COLOURS = [
@@ -34,7 +35,14 @@ const EDGE_COLOURS = ["", "#2dd4bf", "#f59e0b", "#60a5fa", "#f87171", "#a78bfa"]
 
 const CARD_SIDES: CardSide[] = ["top", "right", "bottom", "left"];
 
-export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
+export function CanvasBoardPanel({
+  mode = "room",
+  studioId = "",
+  room = null,
+}: CanvasBoardPanelProps) {
+  const isCentral = mode === "central";
+  const mediaStudioKey = isCentral ? "__central__" : studioId;
+  const mediaRoomKey = isCentral ? null : room?.id ?? null;
   const [cards, setCards] = useState<CanvasCard[]>([]);
   const [edges, setEdges] = useState<CanvasEdge[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,7 +155,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   }, []);
 
   const loadCanvas = useCallback(async () => {
-    if (!room) {
+    if (!isCentral && !room) {
       setCards([]);
       setEdges([]);
       setLoading(false);
@@ -156,7 +164,9 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     setLoading(true);
     setError(null);
     try {
-      const board = await api.getCanvas(studioId, room.id);
+      const board = isCentral
+        ? await api.getCentralBoard()
+        : await api.getCanvas(studioId, room!.id);
       setCards(board.cards ?? []);
       setEdges(board.edges ?? []);
       setSelectedEdgeId(null);
@@ -168,7 +178,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [studioId, room, fitToView]);
+  }, [isCentral, studioId, room, fitToView]);
 
   useEffect(() => {
     void loadCanvas();
@@ -190,7 +200,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     toCard: string,
     toSide: string
   ) {
-    if (!room || fromCard === toCard) return;
+    if ((!isCentral && !room) || fromCard === toCard) return;
     const duplicate = edges.find(
       (e) => e.fromCard === fromCard && e.toCard === toCard
     );
@@ -210,7 +220,9 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
       createdAt: "",
     };
     try {
-      const saved = await api.upsertCanvasEdge(studioId, room.id, newEdge);
+      const saved = isCentral
+        ? await api.upsertCentralEdge(newEdge)
+        : await api.upsertCanvasEdge(studioId, room!.id, newEdge);
       setEdges((prev) => [...prev.filter((e) => e.id !== saved.id), saved]);
       setSelectedEdgeId(saved.id);
     } catch (err) {
@@ -219,11 +231,13 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   }
 
   async function handleUpdateSelectedEdge(updates: Partial<CanvasEdge>) {
-    if (!room || !selectedEdge) return;
+    if ((!isCentral && !room) || !selectedEdge) return;
     const merged: CanvasEdge = { ...selectedEdge, ...updates };
     setEdges((prev) => prev.map((e) => (e.id === merged.id ? merged : e)));
     try {
-      const saved = await api.upsertCanvasEdge(studioId, room.id, merged);
+      const saved = isCentral
+        ? await api.upsertCentralEdge(merged)
+        : await api.upsertCanvasEdge(studioId, room!.id, merged);
       setEdges((prev) => prev.map((e) => (e.id === saved.id ? saved : e)));
     } catch (err) {
       setError(String(err));
@@ -231,9 +245,13 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   }
 
   async function handleDeleteEdge(edgeId: string) {
-    if (!room) return;
+    if (!isCentral && !room) return;
     try {
-      await api.deleteCanvasEdge(studioId, room.id, edgeId);
+      if (isCentral) {
+        await api.deleteCentralEdge(edgeId);
+      } else {
+        await api.deleteCanvasEdge(studioId, room!.id, edgeId);
+      }
       setEdges((prev) => prev.filter((e) => e.id !== edgeId));
       if (selectedEdgeId === edgeId) setSelectedEdgeId(null);
     } catch (err) {
@@ -241,8 +259,63 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     }
   }
 
+  async function saveNewCard(params: {
+    cardType: string;
+    title: string;
+    text: string | null;
+    image: string | null;
+    link: string | null;
+    x: number;
+    y: number;
+    colour: string;
+  }): Promise<CanvasCard> {
+    if (isCentral) {
+      return api.upsertCentralCard({
+        id: "",
+        type: params.cardType,
+        title: params.title,
+        text: params.text,
+        image: params.image,
+        link: params.link,
+        x: params.x,
+        y: params.y,
+        width: 220,
+        height: params.image ? 196 : 140,
+        colour: params.colour,
+        author: "human",
+        createdAt: "",
+        updatedAt: "",
+      });
+    }
+    return api.pinCanvasCard({
+      studioId,
+      roomId: room!.id,
+      cardType: params.cardType,
+      title: params.title,
+      text: params.text,
+      image: params.image,
+      link: params.link,
+      x: params.x,
+      y: params.y,
+      colour: params.colour,
+    });
+  }
+
+  async function persistCard(card: CanvasCard): Promise<CanvasCard> {
+    if (isCentral) {
+      return api.upsertCentralCard(card);
+    }
+    return api.upsertCanvasCard(studioId, room!.id, card);
+  }
+
+  async function importMedia(sourcePath: string) {
+    return isCentral
+      ? api.importCentralMedia(sourcePath)
+      : api.importCanvasMedia(studioId, room!.id, sourcePath);
+  }
+
   async function handleQuickImportMedia() {
-    if (!room) return;
+    if (!isCentral && !room) return;
     const selected = await openDialog({
       multiple: false,
       title: "Select an image or GIF to pin on Canvas",
@@ -257,13 +330,16 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     setPinning(true);
     setError(null);
     try {
-      const imported = await api.importCanvasMedia(studioId, room.id, selected);
-      primeMediaCache(studioId, imported.relativePath, imported.dataUrl, room.id);
+      const imported = await importMedia(selected);
+      primeMediaCache(
+        mediaStudioKey,
+        imported.relativePath,
+        imported.dataUrl,
+        mediaRoomKey
+      );
       const offset = (cards.length % 4) * 44;
       const cleanTitle = imported.fileName.replace(/\.[^.]+$/, "");
-      const created = await api.pinCanvasCard({
-        studioId,
-        roomId: room.id,
+      const created = await saveNewCard({
         cardType: "image",
         title: cleanTitle || "Image",
         text: null,
@@ -284,7 +360,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   async function handlePickMediaForForm(
     onPicked: (relativePath: string, fileName: string) => void
   ) {
-    if (!room) return;
+    if (!isCentral && !room) return;
     const selected = await openDialog({
       multiple: false,
       title: "Select an image or GIF",
@@ -297,8 +373,13 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     });
     if (typeof selected !== "string" || !selected) return;
     try {
-      const imported = await api.importCanvasMedia(studioId, room.id, selected);
-      primeMediaCache(studioId, imported.relativePath, imported.dataUrl, room.id);
+      const imported = await importMedia(selected);
+      primeMediaCache(
+        mediaStudioKey,
+        imported.relativePath,
+        imported.dataUrl,
+        mediaRoomKey
+      );
       onPicked(imported.relativePath, imported.fileName);
     } catch (err) {
       setError(String(err));
@@ -307,7 +388,10 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
 
   async function handlePin(e: React.FormEvent) {
     e.preventDefault();
-    if (!room || (!title.trim() && !text.trim() && !link.trim() && !image.trim()))
+    if (
+      (!isCentral && !room) ||
+      (!title.trim() && !text.trim() && !link.trim() && !image.trim())
+    )
       return;
     setPinning(true);
     setError(null);
@@ -318,9 +402,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
         : link.trim()
           ? "link"
           : "note";
-      const created = await api.pinCanvasCard({
-        studioId,
-        roomId: room.id,
+      const created = await saveNewCard({
         cardType,
         title: title.trim() || (cardType === "image" ? "Image" : "Note"),
         text: text.trim() || null,
@@ -344,10 +426,14 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   }
 
   async function handleDeleteCard(cardId: string) {
-    if (!room) return;
+    if (!isCentral && !room) return;
     setError(null);
     try {
-      await api.deleteCanvasCard(studioId, room.id, cardId);
+      if (isCentral) {
+        await api.deleteCentralCard(cardId);
+      } else {
+        await api.deleteCanvasCard(studioId, room!.id, cardId);
+      }
       setCards((prev) => prev.filter((c) => c.id !== cardId));
       setEdges((prev) =>
         prev.filter((e) => e.fromCard !== cardId && e.toCard !== cardId)
@@ -362,7 +448,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
   }
 
   async function handleSaveCardEdit(card: CanvasCard) {
-    if (!room || !cardEditDraft) return;
+    if ((!isCentral && !room) || !cardEditDraft) return;
     const nextImage = cardEditDraft.image.trim() || null;
     const updated: CanvasCard = {
       ...card,
@@ -377,14 +463,14 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     setEditingCardId(null);
     setCardEditDraft(null);
     try {
-      await api.upsertCanvasCard(studioId, room.id, updated);
+      await persistCard(updated);
     } catch (err) {
       setError(String(err));
     }
   }
 
   async function handleAutoArrange() {
-    if (!room || cards.length === 0) return;
+    if ((!isCentral && !room) || cards.length === 0) return;
     // Simple left-to-right topological column layout
     const incoming = new Map<string, number>();
     const outgoing = new Map<string, string[]>();
@@ -441,9 +527,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     setCards(nextCards);
     window.requestAnimationFrame(() => fitToView(nextCards));
     try {
-      await Promise.all(
-        nextCards.map((c) => api.upsertCanvasCard(studioId, room.id, c))
-      );
+      await Promise.all(nextCards.map((c) => persistCard(c)));
     } catch (err) {
       setError(String(err));
     }
@@ -558,7 +642,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
 
   async function handleCardPointerUp(e: React.PointerEvent) {
     const drag = cardDragRef.current;
-    if (!drag || !room) return;
+    if (!drag || (!isCentral && !room)) return;
     e.stopPropagation();
     cardDragRef.current = null;
     try {
@@ -569,7 +653,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     const moved = cards.find((c) => c.id === drag.cardId);
     if (!moved || (moved.x === drag.origX && moved.y === drag.origY)) return;
     try {
-      await api.upsertCanvasCard(studioId, room.id, moved);
+      await persistCard(moved);
     } catch (err) {
       setError(String(err));
     }
@@ -590,7 +674,7 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     });
   }
 
-  if (!room) {
+  if (!isCentral && !room) {
     return (
       <section className="card">
         <div className="feed-empty">
@@ -604,10 +688,22 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
     <section className="card">
       <div className="section-header">
         <div>
-          <h2 className="section-title">Canvas Board · {room.name}</h2>
+          <h2 className="section-title">
+            {isCentral ? "Central Board" : `Canvas Board · ${room!.name}`}
+          </h2>
           <p className="feed-sub">
-            Drag cards to position, drag from any edge port to connect, drag background to pan ·{" "}
-            <span className="mono-path">rooms/{room.id}/canvas.json</span>
+            {isCentral ? (
+              <>
+                Workspace-wide spatial board across all studios ·{" "}
+                <span className="mono-path">board.json</span>
+              </>
+            ) : (
+              <>
+                Drag cards to position, drag from any edge port to connect, drag
+                background to pan ·{" "}
+                <span className="mono-path">rooms/{room!.id}/canvas.json</span>
+              </>
+            )}
           </p>
         </div>
 
@@ -1141,8 +1237,8 @@ export function CanvasBoardPanel({ studioId, room }: CanvasBoardPanelProps) {
                       </div>
                       {card.image && (
                         <MediaThumb
-                          studioId={studioId}
-                          roomId={room.id}
+                          studioId={mediaStudioKey}
+                          roomId={mediaRoomKey}
                           src={card.image}
                           alt={card.title || "Canvas image"}
                           className="canvas-card-media"

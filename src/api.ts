@@ -307,4 +307,24 @@ export const api = {
       roomId,
       relativePath,
     }),
+
+  getCentralBoard: () => invoke<CanvasBoard>("get_central_board"),
+
+  upsertCentralCard: (card: CanvasCard) =>
+    invoke<CanvasCard>("upsert_central_card", { card }),
+
+  deleteCentralCard: (cardId: string) =>
+    invoke<void>("delete_central_card", { cardId }),
+
+  upsertCentralEdge: (edge: CanvasEdge) =>
+    invoke<CanvasEdge>("upsert_central_edge", { edge }),
+
+  deleteCentralEdge: (edgeId: string) =>
+    invoke<void>("delete_central_edge", { edgeId }),
+
+  importCentralMedia: (sourcePath: string) =>
+    invoke<ImportedMedia>("import_central_media", { sourcePath }),
+
+  readCentralMedia: (relativePath: string) =>
+    invoke<string>("read_central_media", { relativePath }),
 };
