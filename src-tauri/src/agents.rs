@@ -784,6 +784,7 @@ pub fn build_handbook(
             "notes": "Markdown notes live in studios/<studioId>/brain/*.md (studio-wide) and studios/<studioId>/rooms/<roomId>/notes/*.md (room-specific).",
             "canvas": "Spatial cards live in rooms/<roomId>/canvas.json (types: text, image, link).",
             "showcase": "High-signal deliverables pin to studio showcase/showcase.json or room rooms/<roomId>/showcase/showcase.json.",
+            "agencyChat": "Collaborate with teammates (Claude, Codex, Gemini, or any MCP agent) in the same studio/room using arachne_read_messages and arachne_post_message. Use @agent-id mentions to hand off tasks and poll with since_id for new replies.",
             "states": ["working", "researching", "idle", "blocked", "done"],
             "visualSpecOptions": {
                 "body": ["hoodie", "suit", "robe", "jacket", "apron", "tunic"],

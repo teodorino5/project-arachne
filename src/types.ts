@@ -360,6 +360,21 @@ export interface ImportedMedia {
   mime: string;
 }
 
+export interface AgencyMessage {
+  id: string;
+  seq?: number;
+  timestamp: string;
+  studioId: string | null;
+  roomId: string | null;
+  fromAgentId: string;
+  fromName: string;
+  fromPlatform: string;
+  toAgentId: string | null;
+  replyTo: string | null;
+  mentions: string[];
+  text: string;
+}
+
 export const AGENT_STATES: AgentState[] = [
   "working",
   "researching",

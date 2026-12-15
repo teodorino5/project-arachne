@@ -160,6 +160,7 @@ fn http_mcp_rest_and_approval_lifecycle() {
             WorkspaceEvent::ApprovalsChanged => "approvals",
             WorkspaceEvent::WorkspaceChanged => "workspace",
             WorkspaceEvent::ActivityAdded(_) => "activity",
+            WorkspaceEvent::MessagesChanged(_) => "messages",
         };
         rec_clone.lock().unwrap().push(label);
     });
@@ -257,6 +258,8 @@ fn http_mcp_rest_and_approval_lifecycle() {
         "arachne_pin_showcase",
         "arachne_checklist",
         "arachne_request_approval",
+        "arachne_post_message",
+        "arachne_read_messages",
     ]
     .into_iter()
     .map(str::to_string)
@@ -704,6 +707,47 @@ fn http_mcp_rest_and_approval_lifecycle() {
     );
     assert_eq!(get_apr_bad_s, 401);
 
+    // Agency Chat: post & read via MCP and REST (room thread + central message board)
+    let (pm_s, pm_err, pm_val) = mcp_tool_call(
+        port,
+        30,
+        "arachne_post_message",
+        json!({
+            "agent_id": agent_id,
+            "studio_id": "kdp",
+            "room_id": room.id,
+            "text": "@kdp-scout Continuity check finished on ch. 6-7!"
+        }),
+        Some(&token),
+    );
+    assert_eq!(pm_s, 200);
+    assert!(!pm_err);
+    assert_eq!(pm_val["seq"], 1);
+    assert_eq!(pm_val["mentions"], json!(["kdp-scout"]));
+
+    let (rm_s, rm_body) = http_get(
+        port,
+        &format!("/api/v1/messages?studio_id=kdp&room_id={}", room.id),
+        Some(&token),
+    );
+    assert_eq!(rm_s, 200);
+    assert_eq!(rm_body["count"], 1);
+
+    let (cm_s, cm_body) = http_post_json(
+        port,
+        "/api/v1/messages",
+        &json!({
+            "agent_id": agent_id,
+            "text": "@all Central board ping from integration test"
+        }),
+        Some(&token),
+    );
+    assert_eq!(cm_s, 200);
+    assert_eq!(cm_body["seq"], 1);
+    let (rcm_s, rcm_body) = http_get(port, "/api/v1/messages", Some(&token));
+    assert_eq!(rcm_s, 200);
+    assert_eq!(rcm_body["count"], 1);
+
     // 7. Reject a second agent via decide_approval -> blocked even on heartbeat, character, read_notes, checklist list
     let (join2_s, join2) = http_post_json(
         port,
@@ -937,7 +981,7 @@ fn arachne_mcp_binary_stdio_offline_roundtrip() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "project-arachne");
 
     assert_eq!(responses[1]["id"], 2);
-    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 13);
 
     assert_eq!(responses[2]["id"], 3);
     assert_eq!(responses[2]["result"]["isError"], false);

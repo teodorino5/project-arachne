@@ -857,6 +857,45 @@ fn handle_connection(
                 &event_hook,
             );
         }
+        ("GET", "/api/v1/messages") => {
+            let params = parse_query_params(&req.query);
+            let mut args = serde_json::Map::new();
+            if let Some(s) = params.get("studio_id").or_else(|| params.get("studioId")) {
+                args.insert("studio_id".to_string(), Value::String(s.clone()));
+            }
+            if let Some(r) = params.get("room_id").or_else(|| params.get("roomId")) {
+                args.insert("room_id".to_string(), Value::String(r.clone()));
+            }
+            if let Some(sid) = params.get("since_id").or_else(|| params.get("sinceId")) {
+                args.insert("since_id".to_string(), Value::String(sid.clone()));
+            }
+            if let Some(lim) = params.get("limit").and_then(|v| v.parse::<u64>().ok()) {
+                args.insert("limit".to_string(), Value::Number(lim.into()));
+            }
+            let ctx = ToolContext {
+                bearer_token: bearer,
+                require_token: false,
+            };
+            let outcome = mcp_tools::dispatch_tool(
+                &root,
+                "arachne_read_messages",
+                &Value::Object(args),
+                &ctx,
+            );
+            write_json_response(&mut stream, outcome.http_status, &outcome.payload, origin_ref);
+        }
+        ("POST", "/api/v1/messages") => {
+            handle_rest_post(
+                &mut stream,
+                &root,
+                "arachne_post_message",
+                &req.body,
+                bearer,
+                true,
+                origin_ref,
+                &event_hook,
+            );
+        }
         ("GET", p) if p.starts_with("/api/v1/approvals/") => {
             let approval_id = p.trim_start_matches("/api/v1/approvals/");
             if approval_id.is_empty() || approval_id.contains('/') {
@@ -1047,6 +1086,7 @@ mod tests {
                 WorkspaceEvent::ApprovalsChanged => "approvals",
                 WorkspaceEvent::WorkspaceChanged => "workspace",
                 WorkspaceEvent::ActivityAdded(_) => "activity",
+                WorkspaceEvent::MessagesChanged(_) => "messages",
             };
             rec_clone.lock().unwrap().push(label.to_string());
         });
@@ -1101,7 +1141,7 @@ mod tests {
             None,
         );
         assert_eq!(ls, 200);
-        assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 13);
 
         // 5. MCP tools/call arachne_join
         let (js, join_resp) = http_post_json(

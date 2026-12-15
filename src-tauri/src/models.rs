@@ -659,10 +659,34 @@ pub struct SeedResult {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgencyMessage {
+    #[serde(default)]
+    pub seq: u64,
+    pub id: String,
+    pub timestamp: String,
+    #[serde(default)]
+    pub studio_id: Option<String>,
+    #[serde(default)]
+    pub room_id: Option<String>,
+    pub from_agent_id: String,
+    pub from_name: String,
+    pub from_platform: String,
+    #[serde(default)]
+    pub to_agent_id: Option<String>,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    pub text: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
     AgentsChanged,
     ApprovalsChanged,
     WorkspaceChanged,
     ActivityAdded(ActivityEvent),
+    MessagesChanged(AgencyMessage),
 }

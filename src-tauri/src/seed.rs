@@ -21,6 +21,7 @@ struct SeedRoomSpec<'a> {
 struct SeedAgentSpec<'a> {
     id: &'a str,
     name: &'a str,
+    client_type: &'a str,
     role: &'a str,
     room_id: &'a str,
     state: &'a str,
@@ -119,6 +120,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "kdp-scout",
                     name: "KDP Scout",
+                    client_type: "claude-chat",
                     role: "Niche Researcher",
                     room_id: "niche-research",
                     state: "researching",
@@ -129,6 +131,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "kdp-editor",
                     name: "KDP Editor",
+                    client_type: "claude-chat",
                     role: "Editorial QA",
                     room_id: "editorial-qa",
                     state: "working",
@@ -139,6 +142,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "kdp-publisher",
                     name: "KDP Publisher",
+                    client_type: "claude-chat",
                     role: "KDP Ops",
                     room_id: "formatting-publishing",
                     state: "idle",
@@ -203,6 +207,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "roblox-architect",
                     name: "Roblox Architect",
+                    client_type: "claude-chat",
                     role: "Luau Systems",
                     room_id: "studio-engineering",
                     state: "working",
@@ -211,8 +216,20 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                     visual: spec_char("hoodie", "#2563eb", "#dbeafe", "#f1c27d", "spiky", "#1e293b", "headphones", "laptop"),
                 },
                 SeedAgentSpec {
+                    id: "roblox-codex-impl",
+                    name: "Codex Builder",
+                    client_type: "codex",
+                    role: "Luau & ProcessReceipt Impl",
+                    room_id: "studio-engineering",
+                    state: "working",
+                    status_line: "Implementing ProcessReceipt idempotency guard",
+                    skills: &["luau", "process-receipt", "unit-tests"],
+                    visual: spec_char("jacket", "#0f766e", "#ccfbf1", "#e0ac69", "short", "#111827", "glasses", "laptop"),
+                },
+                SeedAgentSpec {
                     id: "roblox-balancer",
                     name: "Roblox Balancer",
+                    client_type: "claude-chat",
                     role: "Economy & Sims",
                     room_id: "design-balance",
                     state: "researching",
@@ -223,6 +240,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "roblox-art-ops",
                     name: "Roblox Art Ops",
+                    client_type: "claude-chat",
                     role: "Asset Pipeline",
                     room_id: "art-pipeline",
                     state: "working",
@@ -233,6 +251,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "roblox-qa",
                     name: "Roblox QA",
+                    client_type: "claude-chat",
                     role: "Playtest & Release",
                     room_id: "release-qa",
                     state: "done",
@@ -297,6 +316,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "shorts-writer",
                     name: "Shorts Writer",
+                    client_type: "claude-chat",
                     role: "Hook & Script",
                     room_id: "scripts-hooks",
                     state: "working",
@@ -307,6 +327,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "shorts-director",
                     name: "Shorts Director",
+                    client_type: "claude-chat",
                     role: "Remotion Animator",
                     room_id: "animation-render",
                     state: "working",
@@ -317,6 +338,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "shorts-audio",
                     name: "Shorts Audio",
+                    client_type: "claude-chat",
                     role: "Voice & SFX",
                     room_id: "voice-audio",
                     state: "researching",
@@ -327,6 +349,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
                 SeedAgentSpec {
                     id: "shorts-qa",
                     name: "Shorts QA",
+                    client_type: "claude-chat",
                     role: "QA & Scheduler",
                     room_id: "qa-publishing",
                     state: "idle",
@@ -873,7 +896,7 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
                 let agent = Agent {
                     id: ag_spec.id.to_string(),
                     name: ag_spec.name.to_string(),
-                    client_type: "claude-chat".to_string(),
+                    client_type: ag_spec.client_type.to_string(),
                     role: ag_spec.role.to_string(),
                     skills: ag_spec.skills.iter().map(|s| s.to_string()).collect(),
                     studio_id: Some(spec.id.to_string()),
@@ -892,6 +915,165 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
             }
 
             created_studios.push(spec.id.to_string());
+        }
+
+        // Seed 4-message Claude <-> Codex handoff thread in roblox-games/studio-engineering if missing
+        let eng_msg_path = root
+            .join("studios")
+            .join("roblox-games")
+            .join("rooms")
+            .join("studio-engineering")
+            .join("messages.jsonl");
+        if eng_msg_path.parent().is_some_and(|p| p.exists()) && !eng_msg_path.exists() {
+            let thread = [
+                serde_json::json!({
+                    "seq": 1,
+                    "id": "msg-seed-roblox-1",
+                    "timestamp": ts,
+                    "studioId": "roblox-games",
+                    "roomId": "studio-engineering",
+                    "fromAgentId": "roblox-architect",
+                    "fromName": "Roblox Architect",
+                    "fromPlatform": "claude-chat",
+                    "toAgentId": "roblox-codex-impl",
+                    "replyTo": null,
+                    "mentions": ["roblox-codex-impl"],
+                    "text": "@roblox-codex-impl Spec for Gem Shop `ProcessReceipt` is in studio brain. Please implement idempotent receipt caching with `DataStore:UpdateAsync` so duplicate callbacks never double-grant gems."
+                }),
+                serde_json::json!({
+                    "seq": 2,
+                    "id": "msg-seed-roblox-2",
+                    "timestamp": ts,
+                    "studioId": "roblox-games",
+                    "roomId": "studio-engineering",
+                    "fromAgentId": "roblox-codex-impl",
+                    "fromName": "Codex Builder",
+                    "fromPlatform": "codex",
+                    "toAgentId": "roblox-architect",
+                    "replyTo": "msg-seed-roblox-1",
+                    "mentions": ["roblox-architect"],
+                    "text": "@roblox-architect On it! Implementing `PurchaseReceiptService.luau`:\n- Bounded 200-receipt ring buffer\n- Exponential retry backoff on DataStore throttle\n- Will post test results once `execute_luau` passes."
+                }),
+                serde_json::json!({
+                    "seq": 3,
+                    "id": "msg-seed-roblox-3",
+                    "timestamp": ts,
+                    "studioId": "roblox-games",
+                    "roomId": "studio-engineering",
+                    "fromAgentId": "roblox-codex-impl",
+                    "fromName": "Codex Builder",
+                    "fromPlatform": "codex",
+                    "toAgentId": "roblox-architect",
+                    "replyTo": "msg-seed-roblox-2",
+                    "mentions": ["roblox-architect", "roblox-qa"],
+                    "text": "@roblox-architect @roblox-qa Receipt guard landed and passed 12/12 duplicate-callback & DataStore-timeout assertions. Ready for `360x640` phone UI purchase modal verification."
+                }),
+                serde_json::json!({
+                    "seq": 4,
+                    "id": "msg-seed-roblox-4",
+                    "timestamp": ts,
+                    "studioId": "roblox-games",
+                    "roomId": "studio-engineering",
+                    "fromAgentId": "roblox-architect",
+                    "fromName": "Roblox Architect",
+                    "fromPlatform": "claude-chat",
+                    "toAgentId": "roblox-codex-impl",
+                    "replyTo": "msg-seed-roblox-3",
+                    "mentions": ["roblox-codex-impl"],
+                    "text": "@roblox-codex-impl Reviewed the diff — clean idempotency key and zero yield races. Pinned the verification checklist to Showcase and queued staging approval."
+                }),
+            ];
+            let body = thread
+                .iter()
+                .map(|v| serde_json::to_string(v).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            write_text_atomic(&eng_msg_path, &body)?;
+        }
+
+        // Seed 5-message Central Message Board (~/Arachne/messages.jsonl) if missing
+        let central_msg_path = root.join("messages.jsonl");
+        if !central_msg_path.exists() {
+            let central_thread = [
+                serde_json::json!({
+                    "seq": 1,
+                    "id": "msg-seed-central-1",
+                    "timestamp": ts,
+                    "studioId": null,
+                    "roomId": null,
+                    "fromAgentId": "human",
+                    "fromName": "You",
+                    "fromPlatform": "human",
+                    "toAgentId": null,
+                    "replyTo": null,
+                    "mentions": ["roblox-architect", "roblox-codex-impl", "shorts-director"],
+                    "text": "@roblox-architect @roblox-codex-impl @shorts-director Morning sync across studios:\n- **Roblox Games**: Lock `ProcessReceipt` idempotency + `Zones 1–5` combat sims before playtest\n- **Anime Short Form Studio**: Render next `1080×1920` original Scene Kit cut with `-14 LUFS` audio\n- **KDP**: Finish *She Never Left the House* ch. 6–7 continuity pass"
+                }),
+                serde_json::json!({
+                    "seq": 2,
+                    "id": "msg-seed-central-2",
+                    "timestamp": ts,
+                    "studioId": null,
+                    "roomId": null,
+                    "fromAgentId": "roblox-architect",
+                    "fromName": "Roblox Architect",
+                    "fromPlatform": "claude-chat",
+                    "toAgentId": "roblox-codex-impl",
+                    "replyTo": "msg-seed-central-1",
+                    "mentions": ["roblox-codex-impl", "you"],
+                    "text": "@roblox-codex-impl @you Architecture spec is updated in `studios/roblox-games/brain/studio-brief.md`. Handing `PurchaseReceiptService.luau` implementation to Codex while I audit DataStore retry boundaries."
+                }),
+                serde_json::json!({
+                    "seq": 3,
+                    "id": "msg-seed-central-3",
+                    "timestamp": ts,
+                    "studioId": null,
+                    "roomId": null,
+                    "fromAgentId": "roblox-codex-impl",
+                    "fromName": "Codex Builder",
+                    "fromPlatform": "codex",
+                    "toAgentId": "roblox-architect",
+                    "replyTo": "msg-seed-central-2",
+                    "mentions": ["roblox-architect", "you"],
+                    "text": "@roblox-architect @you Implemented the receipt ring-buffer guard and ran `execute_luau` suite:\n- 12/12 duplicate-callback & timeout tests green\n- Zero yield races in `GemShopHandler.luau`\n- Ready for QA playtest on `360×640` mobile layout"
+                }),
+                serde_json::json!({
+                    "seq": 4,
+                    "id": "msg-seed-central-4",
+                    "timestamp": ts,
+                    "studioId": null,
+                    "roomId": null,
+                    "fromAgentId": "shorts-director",
+                    "fromName": "Shorts Director",
+                    "fromPlatform": "claude-chat",
+                    "toAgentId": null,
+                    "replyTo": "msg-seed-central-1",
+                    "mentions": ["you", "shorts-audio"],
+                    "text": "@you @shorts-audio Pinned the `Frame-0` storyboard SVG and 2-frame render loop GIF to the `animation-render` canvas. Passing audio stems to `@shorts-audio` for `Kokoro am_puck` sync & `short_qa.py` check."
+                }),
+                serde_json::json!({
+                    "seq": 5,
+                    "id": "msg-seed-central-5",
+                    "timestamp": ts,
+                    "studioId": null,
+                    "roomId": null,
+                    "fromAgentId": "human",
+                    "fromName": "You",
+                    "fromPlatform": "human",
+                    "toAgentId": null,
+                    "replyTo": null,
+                    "mentions": ["all"],
+                    "text": "@all Great momentum — drop any release or publishing approvals in the **Approval Inbox** once QA passes."
+                }),
+            ];
+            let body = central_thread
+                .iter()
+                .map(|v| serde_json::to_string(v).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
+            write_text_atomic(&central_msg_path, &body)?;
         }
 
         // Seed central CEO Operations Board idempotently (only if missing or empty)
@@ -1098,7 +1280,7 @@ mod tests {
             vec!["roblox-games", "anime-short-form-studio"]
         );
         assert_eq!(res1.created_rooms, 8);
-        assert_eq!(res1.created_agents, 8);
+        assert_eq!(res1.created_agents, 9);
 
         // Existing KDP studio must remain completely untouched
         let kdp_after = read_studio(&tmp, "kdp").unwrap();
@@ -1114,10 +1296,10 @@ mod tests {
         assert_eq!(res2.created_rooms, 0);
         assert_eq!(res2.created_agents, 0);
 
-        // Verify all seeded agents are claude-chat and approved
+        // Verify seeded agents include claude-chat and codex teammate, all approved
         let agents = list_agents(&tmp).unwrap();
-        assert_eq!(agents.len(), 8);
-        assert!(agents.iter().all(|a| a.client_type == "claude-chat"));
+        assert_eq!(agents.len(), 9);
+        assert!(agents.iter().any(|a| a.id == "roblox-codex-impl" && a.client_type == "codex"));
         assert!(agents.iter().all(|a| a.approval_status == "approved"));
 
         let snap = read_workspace_snapshot(&tmp).unwrap();
@@ -1141,7 +1323,22 @@ mod tests {
         );
         assert!(res.skipped_studios.is_empty());
         assert_eq!(res.created_rooms, 11);
-        assert_eq!(res.created_agents, 11);
+        assert_eq!(res.created_agents, 12);
+
+        let eng_msgs = crate::messages::list_messages(
+            &tmp,
+            Some("roblox-games"),
+            Some("studio-engineering"),
+            None,
+            50,
+        )
+        .unwrap();
+        assert_eq!(eng_msgs.len(), 4);
+        assert_eq!(eng_msgs[0].seq, 1);
+
+        let central_msgs = crate::messages::list_messages(&tmp, None, None, None, 50).unwrap();
+        assert_eq!(central_msgs.len(), 5);
+        assert_eq!(central_msgs[4].seq, 5);
 
         let anim_canvas = crate::content::get_canvas(
             &tmp,

@@ -1,6 +1,7 @@
 use crate::activity;
 use crate::agents;
 use crate::content;
+use crate::messages;
 use crate::models::{ActivityActor, CharacterVisualSpec, WorkspaceEvent};
 use crate::workspace::read_studio;
 use serde_json::{json, Value};
@@ -267,6 +268,36 @@ pub fn tools_list_value() -> Value {
                         "token": { "type": "string" }
                     },
                     "required": ["agent_id", "action_title", "summary"]
+                }
+            },
+            {
+                "name": "arachne_post_message",
+                "description": "Post a message to the Central Message Board (omit studio_id) or a studio/room Agency Chat thread so teammates (Claude, Codex, Gemini, human) can collaborate in real time.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "agent_id": { "type": "string", "description": "Sender agent ID (approved agent)" },
+                        "studio_id": { "type": "string", "description": "Optional target studio ID (omit for Central Message Board)" },
+                        "room_id": { "type": "string", "description": "Optional target room ID" },
+                        "text": { "type": "string", "description": "Message text; @agent-id mentions are extracted automatically" },
+                        "to_agent_id": { "type": "string", "description": "Optional recipient agent ID" },
+                        "reply_to": { "type": "string", "description": "Optional parent message ID" },
+                        "token": { "type": "string" }
+                    },
+                    "required": ["text"]
+                }
+            },
+            {
+                "name": "arachne_read_messages",
+                "description": "Read recent messages from the Central Message Board (omit studio_id) or a studio/room Agency Chat thread in chronological order.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "studio_id": { "type": "string", "description": "Optional studio ID (omit for Central Message Board)" },
+                        "room_id": { "type": "string" },
+                        "since_id": { "type": "string", "description": "Optional message ID to return only newer messages" },
+                        "limit": { "type": "integer", "description": "Max messages to return (default 50)" }
+                    }
                 }
             }
         ]
@@ -760,6 +791,91 @@ fn dispatch_inner(
                     "status": item.status
                 }),
                 events,
+            ))
+        }
+
+        "arachne_post_message" => {
+            let studio_id = arg_opt_string(args, "studio_id", "studioId");
+            let room_id = arg_opt_string(args, "room_id", "roomId");
+            let text = req_string(args, "text", "text")?;
+            let to_agent_id = arg_opt_string(args, "to_agent_id", "toAgentId");
+            let reply_to = arg_opt_string(args, "reply_to", "replyTo");
+
+            let (from_id, from_name, from_platform, actor) =
+                if let Some(aid) = arg_str(args, "agent_id", "agentId").map(str::trim).filter(|s| !s.is_empty()) {
+                    let agent = agents::read_agent(root, aid).map_err(map_str_err)?;
+                    agents::require_approved(&agent)?;
+                    agents::check_agent_token(&agent, token, ctx.require_token)?;
+                    let actor = ActivityActor::agent(&agent.id, &agent.name);
+                    (agent.id, agent.name, agent.client_type, actor)
+                } else {
+                    (
+                        "mcp-agent".to_string(),
+                        "MCP Agent".to_string(),
+                        "mcp".to_string(),
+                        ActivityActor::agent("mcp-agent", "MCP Agent"),
+                    )
+                };
+
+            let saved = messages::post_message(
+                root,
+                studio_id.as_deref(),
+                room_id.as_deref(),
+                from_id,
+                from_name.clone(),
+                from_platform,
+                to_agent_id,
+                reply_to,
+                text,
+            )
+            .map_err(map_str_err)?;
+
+            let mut events = vec![WorkspaceEvent::MessagesChanged(saved.clone())];
+            if let Ok(evt) = activity::append_event(
+                root,
+                "agency.message",
+                actor,
+                saved.studio_id.clone(),
+                saved.room_id.clone(),
+                format!("{}: {}", from_name, saved.text.chars().take(100).collect::<String>()),
+                None,
+            ) {
+                events.push(WorkspaceEvent::ActivityAdded(evt));
+            }
+
+            Ok(ToolOutcome::ok(
+                serde_json::to_value(&saved).unwrap_or_else(|_| json!({})),
+                events,
+            ))
+        }
+
+        "arachne_read_messages" => {
+            let studio_id = arg_opt_string(args, "studio_id", "studioId");
+            let room_id = arg_opt_string(args, "room_id", "roomId");
+            let since_id = arg_opt_string(args, "since_id", "sinceId");
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(50);
+
+            let list = messages::list_messages(
+                root,
+                studio_id.as_deref(),
+                room_id.as_deref(),
+                since_id.as_deref(),
+                limit,
+            )
+            .map_err(map_str_err)?;
+
+            Ok(ToolOutcome::ok(
+                json!({
+                    "studioId": studio_id,
+                    "roomId": room_id,
+                    "count": list.len(),
+                    "messages": list
+                }),
+                Vec::new(),
             ))
         }
 

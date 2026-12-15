@@ -1,4 +1,5 @@
 import { Agent } from "../types";
+import { formatPlatformLabel } from "./AgencyChatPanel";
 
 interface AgentAvatarChipProps {
   agent: Agent;
@@ -126,6 +127,9 @@ export function AgentAvatarChip({
       <div className="mc-chip-body">
         <div className="mc-chip-head">
           <span className="mc-chip-name">{agent.name}</span>
+          <span className={`platform-badge platform-${formatPlatformLabel(agent.clientType).tone}`}>
+            {formatPlatformLabel(agent.clientType).label}
+          </span>
           <span className={`agent-state-tag state-${stateKey}`}>
             {agent.state}
           </span>

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   ActivityEvent,
   ActivityFeed,
+  AgencyMessage,
   Agent,
   ApprovalItem,
   ArachneConfig,
@@ -327,4 +328,28 @@ export const api = {
 
   readCentralMedia: (relativePath: string) =>
     invoke<string>("read_central_media", { relativePath }),
+
+  listRoomMessages: (
+    studioId: string | null = null,
+    roomId: string | null = null,
+    limit = 100
+  ) =>
+    invoke<AgencyMessage[]>("list_room_messages", {
+      studioId,
+      roomId,
+      limit,
+    }),
+
+  postHumanMessage: (
+    studioId: string | null,
+    text: string,
+    roomId: string | null = null,
+    toAgentId: string | null = null
+  ) =>
+    invoke<AgencyMessage>("post_human_message", {
+      studioId,
+      roomId,
+      text,
+      toAgentId,
+    }),
 };

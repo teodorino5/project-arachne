@@ -4,17 +4,18 @@ pub mod ceo;
 pub mod content;
 pub mod mcp_server;
 pub mod mcp_tools;
+pub mod messages;
 pub mod models;
 pub mod presets;
 pub mod seed;
 pub mod workspace;
 
 use models::{
-    ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, ArachneConfig, CanvasBoard,
-    CanvasCard, CanvasEdge, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests,
-    ImportedMedia, JoinSnippet, McpStatus, MorningReport, NoteDocument, NoteSummary,
-    PresetManifest, Room, SeedResult, ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio,
-    StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
+    ActivityActor, ActivityEvent, ActivityFeed, AgencyMessage, Agent, ApprovalItem, ArachneConfig,
+    CanvasBoard, CanvasCard, CanvasEdge, CharacterVisualSpec, ChecklistDoc, ChecklistItem,
+    CommunityManifests, ImportedMedia, JoinSnippet, McpStatus, MorningReport, NoteDocument,
+    NoteSummary, PresetManifest, Room, SeedResult, ShowcaseIndex, ShowcaseItem, SpiderwebGraph,
+    Studio, StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1315,6 +1316,65 @@ fn seed_default_studios(
     Ok(result)
 }
 
+#[tauri::command]
+fn list_room_messages(
+    state: State<'_, AppState>,
+    studio_id: Option<String>,
+    room_id: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<AgencyMessage>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    messages::list_messages(
+        &root,
+        studio_id.as_deref(),
+        room_id.as_deref(),
+        None,
+        limit.unwrap_or(100),
+    )
+}
+
+#[tauri::command]
+fn post_human_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: Option<String>,
+    room_id: Option<String>,
+    text: String,
+    to_agent_id: Option<String>,
+) -> Result<AgencyMessage, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let msg = messages::post_message(
+        &root,
+        studio_id.as_deref(),
+        room_id.as_deref(),
+        "human".to_string(),
+        "You".to_string(),
+        "human".to_string(),
+        to_agent_id,
+        None,
+        text,
+    )?;
+    let _ = app.emit("arachne:messages", &msg);
+    log_and_emit(
+        &app,
+        &root,
+        "agency.message",
+        msg.studio_id.clone(),
+        msg.room_id.clone(),
+        format!("You: {}", msg.text.chars().take(100).collect::<String>()),
+        None,
+    );
+    Ok(msg)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1337,6 +1397,9 @@ pub fn run() {
                 }
                 WorkspaceEvent::ActivityAdded(event) => {
                     let _ = app_handle.emit("arachne:activity", &event);
+                }
+                WorkspaceEvent::MessagesChanged(msg) => {
+                    let _ = app_handle.emit("arachne:messages", &msg);
                 }
             });
 
@@ -1424,6 +1487,8 @@ pub fn run() {
             update_workspace_layout,
             update_workspace_preferences,
             seed_default_studios,
+            list_room_messages,
+            post_human_message,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Arachne");

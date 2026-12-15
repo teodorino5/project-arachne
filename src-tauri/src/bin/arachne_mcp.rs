@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "project-arachne");
         assert_eq!(lines[1]["id"], 2);
         assert_eq!(lines[2]["id"], 3);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 13);
         assert_eq!(lines[3]["id"], 4);
         assert_eq!(lines[3]["result"]["isError"], false);
 

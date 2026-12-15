@@ -35,6 +35,10 @@ import { FlatEditorialRoomView } from "./components/FlatEditorialRoomView";
 import { AgentAvatarChip } from "./components/AgentAvatarChip";
 import { AgentVisualModal } from "./components/AgentVisualModal";
 import { RoomCanvasPreview } from "./components/RoomCanvasPreview";
+import {
+  AgencyChatPanel,
+  RoomAgencyPreview,
+} from "./components/AgencyChatPanel";
 
 const DEFAULT_HOME_WIDGETS = [
   "spiderweb",
@@ -68,6 +72,7 @@ function normalizeHomeLayout(raw?: string[]): string[] {
 
 type StudioTab =
   | "overview"
+  | "chat"
   | "notes"
   | "canvas"
   | "showcase"
@@ -105,6 +110,9 @@ export function App() {
   }, [theme]);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [activeCentralBoard, setActiveCentralBoard] = useState(false);
+  const [centralBoardTab, setCentralBoardTab] = useState<"messages" | "canvas">(
+    "messages"
+  );
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [studioTab, setStudioTab] = useState<StudioTab>("overview");
   const [loading, setLoading] = useState(true);
@@ -494,7 +502,50 @@ export function App() {
         )}
 
         {activeCentralBoard ? (
-          <CanvasBoardPanel mode="central" />
+          <>
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">Board</h1>
+                <p className="page-sub">
+                  Multi-agent Central Message Board &amp; Spatial Operations Canvas
+                </p>
+              </div>
+              <div className="segmented" role="tablist" aria-label="Board view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={centralBoardTab === "messages"}
+                  className={`seg-btn ${
+                    centralBoardTab === "messages" ? "active" : ""
+                  }`}
+                  onClick={() => setCentralBoardTab("messages")}
+                >
+                  Message Board
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={centralBoardTab === "canvas"}
+                  className={`seg-btn ${
+                    centralBoardTab === "canvas" ? "active" : ""
+                  }`}
+                  onClick={() => setCentralBoardTab("canvas")}
+                >
+                  Spatial Canvas
+                </button>
+              </div>
+            </div>
+
+            {centralBoardTab === "messages" ? (
+              <AgencyChatPanel
+                studio={null}
+                activeRoom={null}
+                agents={approvedAgents}
+              />
+            ) : (
+              <CanvasBoardPanel mode="central" />
+            )}
+          </>
         ) : !activeStudio ? (
           <>
             <div className="page-header">
@@ -848,6 +899,7 @@ export function App() {
               {(
                 [
                   ["overview", "Pixel Office & Rooms"],
+                  ["chat", "Agency Chat"],
                   ["notes", "Notes"],
                   ["canvas", "Canvas"],
                   ["showcase", "Showcase"],
@@ -869,6 +921,14 @@ export function App() {
                 </button>
               ))}
             </div>
+
+            {studioTab === "chat" && (
+              <AgencyChatPanel
+                studio={activeStudio}
+                activeRoom={activeRoom}
+                agents={activeStudioAgents}
+              />
+            )}
 
             {studioTab === "notes" && (
               <NotesPanel studio={activeStudio} activeRoom={activeRoom} />
@@ -968,6 +1028,12 @@ export function App() {
                   studioId={activeStudio.id}
                   room={activeRoom}
                   onOpenCanvasBoard={() => setStudioTab("canvas")}
+                />
+
+                <RoomAgencyPreview
+                  studioId={activeStudio.id}
+                  room={activeRoom}
+                  onOpenAgencyChat={() => setStudioTab("chat")}
                 />
               </section>
             )}
@@ -1211,6 +1277,7 @@ export function App() {
         <JoinSnippetModal
           studios={studios}
           initialStudioId={activeStudio?.id ?? null}
+          initialRoomId={activeRoom?.id ?? null}
           mcpStatus={mcpStatus}
           onClose={() => setConnectOpen(false)}
         />

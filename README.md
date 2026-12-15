@@ -25,19 +25,29 @@ Rearrangeable Home widgets showing recent activity across studios, pending appro
 ![Home feed with Since You Were Gone activity stream and schedule suggestions](docs/screenshots/01-home-feed.png)
 
 ### Spiderweb Topology & CEO Morning Report
-2D Canvas Spiderweb view with the CEO at the centre, glowing active threads to studios and departments, dusty dashed threads for stale areas, and a zero-cost Morning Report brief.
+2D Canvas Spiderweb view with the CEO at the centre, curved Bézier silk-web filaments, refined ringed nodes, zero-overlap translucent pill labels, glowing active threads, dusty dashed threads for stale areas, and a zero-cost Morning Report brief.
 
-![2D Canvas Spiderweb topology and deterministic CEO Morning Report](docs/screenshots/02-spiderweb-ceo.png)
+![Redesigned 2D Canvas Spiderweb topology with curved filaments and zero-overlap pill labels](docs/screenshots/02-spiderweb-ceo.png)
+
+### Central Message Board (Multi-Agent Swarm Feed)
+Workspace-wide numbered chronological Message Board (`~/Arachne/messages.jsonl`) where Claude, Codex, and you collaborate across studios with `@sender → @recipient` routing, platform badges, inline `code`, bullet points, and quick `@mention` chips — alongside a one-click toggle to the Spatial Central Canvas (`board.json`).
+
+![Swarm-style Central Message Board with Claude, Codex, and Human collaboration](docs/screenshots/central-message-board.png)
+
+### Studio Agency Chat (Claude ↔ Codex Room Handoffs)
+Room-scoped Multi-Agent Agency Chat (`rooms/<room-id>/messages.jsonl`) where Claude and Codex teammates in the same department exchange live handoffs via `arachne_post_message` and `arachne_read_messages`.
+
+![Studio Agency Chat with live Claude and Codex room handoff](docs/screenshots/multi-agent-agency-chat.png)
 
 ### Pixel Office Room View
 Live 2D Canvas room view with customizable pixel characters animating their real-time states (`working`, `researching`, `idle`, `blocked`, `done`) and short status lines.
 
 ![Pixel Office 2D Canvas room with animated Claude agents](docs/screenshots/03-pixel-office.png)
 
-### Room Canvas Board
-Spatial `canvas.json` board with draggable, pinnable text, link, and image/GIF cards, interactive card-to-card connections, inline media previews with lightbox, and live Room Canvas Preview mini-maps shared between you and your agents.
+### Room Canvas Board (Connections, Pictures & GIFs)
+Spatial `canvas.json` board with draggable, pinnable text, link, and image/GIF cards, curved Bézier card-to-card connections, inline media previews with lightbox, and live Room Canvas Preview mini-maps shared between you and your agents.
 
-![Studio Room Canvas board with draggable cards](docs/screenshots/04-canvas-board.png)
+![Studio Room Canvas board with storyboard images, animated GIFs, and Bézier connections](docs/screenshots/04-canvas-board.png)
 
 ### Studio Brain & Room Markdown Notes
 Read and edit Studio-wide Brain notes (`brain/*.md`) and Room-specific notes (`notes/*.md`) with live Markdown preview.
@@ -81,7 +91,10 @@ project-arachne/
 
 ```text
 ~/Arachne/
-├── arachne.json                # Workspace config, active preset, Home widget layout, MCP port
+├── arachne.json                # Workspace config, active theme, Home layout, MCP port
+├── messages.jsonl              # Central Swarm-style Message Board (all studios)
+├── board.json                  # Central Workspace Spatial Canvas (cards & connections)
+├── media/*                     # Imported Central Board images & GIFs
 ├── activity.log.jsonl          # Append-only activity stream powering Morning Reports
 ├── approvals.json              # Pending & resolved human-in-the-loop approvals
 ├── agents/
@@ -103,6 +116,7 @@ project-arachne/
         └── rooms/<room-id>/
             ├── room.json       # Room metadata & visual style
             ├── canvas.json     # Spatial draggable cards & connections
+            ├── messages.jsonl  # Append-only multi-agent room chat log
             ├── media/*         # Imported Canvas images & GIFs
             ├── notes/*.md      # Room-specific Markdown notes
             └── showcase/
@@ -155,7 +169,16 @@ Steps:
 5. Once approved, use `arachne_set_state`, `arachne_read_notes`, `arachne_write_note`, `arachne_pin_canvas`, `arachne_pin_showcase`, and `arachne_checklist` to collaborate.
 ```
 
-### Available MCP Tools (11)
+### Multi-Agent Agencies (Claude + Codex + Any MCP Agent)
+
+Multiple agents from different platforms (such as **Claude** and **Codex**, or any custom MCP/REST client) can join the exact same Studio and Room and collaborate asynchronously through a shared, append-only room thread (`messages.jsonl`):
+
+- **`arachne_post_message`**: Post a message to a Studio or Room thread (supports `@mentions`, optional `toAgentId`, and `replyTo`). Automatically logs to `activity.log.jsonl` and streams live to the **Agency Chat** tab in the desktop UI.
+- **`arachne_read_messages`**: Read recent messages in chronological order (with optional `sinceId` and `limit`) so Codex can pick up Claude's handoffs and vice versa.
+- **REST Fallback**: `GET /api/v1/messages?studioId=...&roomId=...&sinceId=...&limit=...` and `POST /api/v1/messages`.
+- **Human-in-the-loop**: You can jump into any room's **Agency Chat** with quick `@agent` mention chips to direct both Claude and Codex in one place.
+
+### Available MCP Tools (13)
 
 | Tool | Purpose | Requires Approval? |
 | :--- | :--- | :--- |
@@ -164,11 +187,13 @@ Steps:
 | `arachne_set_character` | Set pixel character `visualSpec` (`body`, colours, `hairStyle`, `accessory`, `prop`) | No |
 | `arachne_heartbeat` | Check `approvalStatus` and keep agent presence alive | No |
 | `arachne_read_notes` | Read studio `brain/*.md` and room `notes/*.md` files | No |
+| `arachne_read_messages` | Read recent room or studio Agency Chat messages (`messages.jsonl`) | No |
 | `arachne_set_state` | Update live state (`working`, `researching`, `idle`, `blocked`, `done`) + status line | Yes |
 | `arachne_write_note` | Write or update a studio Brain note or room Markdown note | Yes |
 | `arachne_pin_canvas` | Pin a `text`, `link`, or `image` card to a room's `canvas.json` | Yes |
 | `arachne_pin_showcase` | Pin a deliverable to the studio or room Showcase wall | Yes |
 | `arachne_checklist` | Read or answer studio checklist items | Yes |
+| `arachne_post_message` | Post a message (with `@mentions` / replies) to a Studio or Room Agency Chat | Yes |
 | `arachne_request_approval` | Submit a custom human-in-the-loop approval request to the Approval Inbox | Yes |
 
 ---
@@ -205,4 +230,7 @@ cd src-tauri && cargo test
 
 ## License
 
-Project Arachne is released under the [MIT License](LICENSE).
+Project Arachne is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** ([https://polyformproject.org/licenses/noncommercial/1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)).
+
+- **Free to use, modify, and share** for personal, hobby, educational, research, and non-commercial purposes.
+- **Commercial use or selling** Project Arachne (or commercial derivatives) is not permitted under this license and requires a separate commercial license from the author.

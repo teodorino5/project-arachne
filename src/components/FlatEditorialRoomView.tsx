@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AGENT_STATES, Agent, ROOM_STYLE_LABELS, Room } from "../types";
+import { formatPlatformLabel } from "./AgencyChatPanel";
 
 interface FlatEditorialRoomViewProps {
   room: Room;
@@ -132,6 +133,9 @@ export function FlatEditorialRoomView({
                 <div className="editorial-agent-main">
                   <div className="editorial-agent-head">
                     <span className="editorial-agent-name">{agent.name}</span>
+                    <span className={`platform-badge platform-${formatPlatformLabel(agent.clientType).tone}`}>
+                      {formatPlatformLabel(agent.clientType).label}
+                    </span>
                     <span className={`agent-state-tag state-${agent.state}`}>
                       {agent.state}
                     </span>
