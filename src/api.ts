@@ -5,11 +5,20 @@ import {
   Agent,
   ApprovalItem,
   ArachneConfig,
+  CanvasBoard,
+  CanvasCard,
+  CharacterVisualSpec,
+  ChecklistDoc,
+  ChecklistItem,
   CommunityManifests,
   JoinSnippet,
   McpStatus,
+  NoteDocument,
+  NoteSummary,
   PresetManifest,
   Room,
+  ShowcaseIndex,
+  ShowcaseItem,
   Studio,
   WorkspaceSnapshot,
 } from "./types";
@@ -100,6 +109,132 @@ export const api = {
   listRoomAgents: (studioId: string, roomId: string | null = null) =>
     invoke<Agent[]>("list_room_agents", { studioId, roomId }),
 
-  updateAgentCharacter: (agentId: string, visualSpec: import("./types").CharacterVisualSpec) =>
+  updateAgentCharacter: (agentId: string, visualSpec: CharacterVisualSpec) =>
     invoke<Agent>("update_agent_character", { agentId, visualSpec }),
+
+  listNotes: (
+    studioId: string,
+    roomId: string | null = null,
+    scope: "brain" | "room" | "all" = "all"
+  ) => invoke<NoteSummary[]>("list_notes", { studioId, roomId, scope }),
+
+  readNote: (
+    studioId: string,
+    filename: string,
+    roomId: string | null = null,
+    scope: "brain" | "room" | null = null
+  ) => invoke<NoteDocument>("read_note", { studioId, roomId, scope, filename }),
+
+  writeNote: (
+    studioId: string,
+    filename: string,
+    content: string,
+    roomId: string | null = null,
+    scope: "brain" | "room" | null = null
+  ) =>
+    invoke<NoteDocument>("write_note", {
+      studioId,
+      roomId,
+      scope,
+      filename,
+      content,
+    }),
+
+  deleteNote: (
+    studioId: string,
+    filename: string,
+    roomId: string | null = null,
+    scope: "brain" | "room" | null = null
+  ) => invoke<void>("delete_note", { studioId, roomId, scope, filename }),
+
+  getCanvas: (studioId: string, roomId: string) =>
+    invoke<CanvasBoard>("get_canvas", { studioId, roomId }),
+
+  pinCanvasCard: (params: {
+    studioId: string;
+    roomId: string;
+    cardType: string;
+    title?: string | null;
+    text?: string | null;
+    image?: string | null;
+    link?: string | null;
+    x?: number | null;
+    y?: number | null;
+    colour?: string | null;
+  }) =>
+    invoke<CanvasCard>("pin_canvas_card", {
+      studioId: params.studioId,
+      roomId: params.roomId,
+      cardType: params.cardType,
+      title: params.title ?? null,
+      text: params.text ?? null,
+      image: params.image ?? null,
+      link: params.link ?? null,
+      x: params.x ?? null,
+      y: params.y ?? null,
+      colour: params.colour ?? null,
+    }),
+
+  upsertCanvasCard: (studioId: string, roomId: string, card: CanvasCard) =>
+    invoke<CanvasCard>("upsert_canvas_card", { studioId, roomId, card }),
+
+  deleteCanvasCard: (studioId: string, roomId: string, cardId: string) =>
+    invoke<void>("delete_canvas_card", { studioId, roomId, cardId }),
+
+  getShowcase: (studioId: string, roomId: string | null = null) =>
+    invoke<ShowcaseIndex>("get_showcase", { studioId, roomId }),
+
+  pinShowcaseItem: (params: {
+    studioId: string;
+    roomId?: string | null;
+    title: string;
+    kind: string;
+    summary: string;
+    path?: string | null;
+    url?: string | null;
+    artifactContent?: string | null;
+  }) =>
+    invoke<ShowcaseItem>("pin_showcase_item", {
+      studioId: params.studioId,
+      roomId: params.roomId ?? null,
+      title: params.title,
+      kind: params.kind,
+      summary: params.summary,
+      path: params.path ?? null,
+      url: params.url ?? null,
+      artifactContent: params.artifactContent ?? null,
+    }),
+
+  deleteShowcaseItem: (
+    studioId: string,
+    itemId: string,
+    roomId: string | null = null
+  ) => invoke<void>("delete_showcase_item", { studioId, roomId, itemId }),
+
+  getChecklist: (studioId: string) =>
+    invoke<ChecklistDoc>("get_checklist", { studioId }),
+
+  answerChecklistItem: (params: {
+    studioId: string;
+    questionId?: string | null;
+    question?: string | null;
+    answer: string;
+    status?: string | null;
+  }) =>
+    invoke<ChecklistItem>("answer_checklist_item", {
+      studioId: params.studioId,
+      questionId: params.questionId ?? null,
+      question: params.question ?? null,
+      answer: params.answer,
+      status: params.status ?? null,
+    }),
+
+  addChecklistQuestion: (studioId: string, question: string) =>
+    invoke<ChecklistDoc>("add_checklist_question", { studioId, question }),
+
+  deleteChecklistItem: (studioId: string, itemId: string) =>
+    invoke<ChecklistDoc>("delete_checklist_item", { studioId, itemId }),
+
+  updateStudioToolbelt: (studioId: string, toolbelt: string[]) =>
+    invoke<Studio>("update_studio_toolbelt", { studioId, toolbelt }),
 };

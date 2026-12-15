@@ -21,6 +21,19 @@ import { JoinSnippetModal } from "./components/JoinSnippetModal";
 import { PixelOfficeCanvas } from "./components/PixelOfficeCanvas";
 import { PixelAvatar } from "./components/PixelAvatar";
 import { PresetSwitcherModal } from "./components/PresetSwitcherModal";
+import { NotesPanel } from "./components/NotesPanel";
+import { CanvasBoardPanel } from "./components/CanvasBoardPanel";
+import { ShowcaseWallPanel } from "./components/ShowcaseWallPanel";
+import { ChecklistBoardPanel } from "./components/ChecklistBoardPanel";
+import { ToolbeltPanel } from "./components/ToolbeltPanel";
+
+type StudioTab =
+  | "overview"
+  | "notes"
+  | "canvas"
+  | "showcase"
+  | "checklist"
+  | "toolbelt";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
@@ -32,6 +45,7 @@ export function App() {
   const [sinceOnly, setSinceOnly] = useState(false);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [studioTab, setStudioTab] = useState<StudioTab>("overview");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -261,6 +275,7 @@ export function App() {
           setActiveStudioId(id);
           const nextStudio = studios.find((s) => s.id === id);
           setActiveRoomId(nextStudio?.rooms[0]?.id ?? null);
+          setStudioTab("overview");
           setConfirmDeleteStudio(null);
         }}
         onNewStudio={() => setStudioModal({ mode: "create" })}
@@ -504,7 +519,53 @@ export function App() {
               </div>
             </div>
 
-            {activeRoom && (
+            <div className="studio-subnav" role="tablist" aria-label="Studio views">
+              {(
+                [
+                  ["overview", "Pixel Office & Rooms"],
+                  ["notes", "Notes"],
+                  ["canvas", "Canvas"],
+                  ["showcase", "Showcase"],
+                  ["checklist", "Checklist"],
+                  ["toolbelt", "Toolbelt"],
+                ] as const
+              ).map(([tabId, label]) => (
+                <button
+                  key={tabId}
+                  type="button"
+                  role="tab"
+                  aria-selected={studioTab === tabId}
+                  className={`studio-subnav-tab ${
+                    studioTab === tabId ? "active" : ""
+                  }`}
+                  onClick={() => setStudioTab(tabId)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {studioTab === "notes" && (
+              <NotesPanel studio={activeStudio} activeRoom={activeRoom} />
+            )}
+
+            {studioTab === "canvas" && (
+              <CanvasBoardPanel studioId={activeStudio.id} room={activeRoom} />
+            )}
+
+            {studioTab === "showcase" && (
+              <ShowcaseWallPanel studio={activeStudio} activeRoom={activeRoom} />
+            )}
+
+            {studioTab === "checklist" && (
+              <ChecklistBoardPanel studio={activeStudio} />
+            )}
+
+            {studioTab === "toolbelt" && (
+              <ToolbeltPanel studio={activeStudio} onUpdated={refresh} />
+            )}
+
+            {studioTab === "overview" && activeRoom && (
               <section className="card">
                 <div className="section-header">
                   <div className="room-selector-row">
@@ -548,13 +609,14 @@ export function App() {
               </section>
             )}
 
-            <section>
-              <div className="section-header">
-                <h2 className="section-title">Rooms</h2>
-                <span className="section-meta num">
-                  {activeStudio.rooms.length}
-                </span>
-              </div>
+            {studioTab === "overview" && (
+              <section>
+                <div className="section-header">
+                  <h2 className="section-title">Rooms</h2>
+                  <span className="section-meta num">
+                    {activeStudio.rooms.length}
+                  </span>
+                </div>
 
               {activeStudio.rooms.length === 0 ? (
                 <div className="empty-slot">
@@ -656,9 +718,10 @@ export function App() {
                   })}
                 </div>
               )}
-            </section>
+              </section>
+            )}
 
-            {activeStudioAgents.length > 0 && (
+            {studioTab === "overview" && activeStudioAgents.length > 0 && (
               <section>
                 <div className="section-header">
                   <h2 className="section-title">Assigned agents</h2>

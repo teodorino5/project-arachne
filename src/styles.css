@@ -1564,3 +1564,462 @@ button {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+
+/* Milestone 5: Studio Tabs, Notes, Canvas Board, Showcase, Checklist, Toolbelt */
+.studio-subnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.studio-subnav-tab {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.studio-subnav-tab:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.studio-subnav-tab.active {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.notes-split {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 16px;
+  min-height: 360px;
+}
+
+@media (max-width: 720px) {
+  .notes-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.notes-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-right: 1px solid var(--border);
+  padding-right: 14px;
+}
+
+.notes-new-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notes-new-form input {
+  flex: 1;
+  min-width: 110px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.notes-new-form select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-list-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-list-item:hover {
+  background: var(--raised);
+}
+
+.note-list-item.active {
+  background: var(--active);
+  border-color: var(--border);
+}
+
+.note-filename {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.note-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.notes-editor-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.notes-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.notes-editor-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.md-textarea {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  padding: 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--ground);
+  resize: vertical;
+  outline: none;
+}
+
+.md-textarea:focus {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.md-preview {
+  min-height: 300px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 14px 16px;
+  background: var(--ground);
+}
+
+.md-h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.md-h2 {
+  margin: 12px 0 6px;
+  font-size: 15px;
+}
+
+.md-h3 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+.md-p {
+  margin: 0 0 6px;
+}
+
+.md-li {
+  margin-left: 18px;
+  margin-bottom: 4px;
+}
+
+.md-spacer {
+  height: 6px;
+}
+
+/* Canvas Board */
+.canvas-pin-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.canvas-pin-bar input {
+  flex: 1;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.swatch-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--control);
+  padding: 0;
+}
+
+.swatch-btn.selected {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.canvas-board-surface {
+  position: relative;
+  min-height: 420px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background-color: var(--ground);
+  background-image: radial-gradient(var(--control) 1px, transparent 1px);
+  background-size: 20px 20px;
+  overflow: auto;
+}
+
+.canvas-board-empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.canvas-card-item {
+  position: absolute;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-card);
+  padding: 12px;
+  box-shadow: 0 2px 6px rgba(24, 24, 23, 0.06);
+  cursor: grab;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-card-item:active {
+  cursor: grabbing;
+}
+
+.canvas-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-card-title {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.btn-icon-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.btn-icon-close:hover {
+  background: rgba(24, 24, 23, 0.08);
+  color: var(--text);
+}
+
+.canvas-card-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.canvas-card-link {
+  font-size: 12px;
+  color: #2563eb;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.canvas-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* Showcase */
+.inline-form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--ground);
+}
+
+.inline-form-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inline-form-card input,
+.inline-form-card select {
+  flex: 1;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.showcase-card {
+  background: var(--ground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Checklist */
+.checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.checklist-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+  background: var(--ground);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checklist-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.checklist-question {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.checklist-status-select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.checklist-status-select.status-done {
+  background: #e6f4ec;
+  border-color: #cce7d7;
+  color: #166534;
+}
+
+.checklist-status-select.status-blocked {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.checklist-answer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checklist-answer-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.checklist-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Toolbelt */
+.toolbelt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toolbelt-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--ground);
+}
+
+.toolbelt-name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
