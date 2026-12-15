@@ -1,6 +1,6 @@
 use crate::models::{
-    CanvasBoard, CanvasCard, ChecklistDoc, ChecklistItem, NoteDocument, NoteSummary, ShowcaseIndex,
-    ShowcaseItem, Studio,
+    CanvasBoard, CanvasCard, CanvasEdge, ChecklistDoc, ChecklistItem, NoteDocument, NoteSummary,
+    ShowcaseIndex, ShowcaseItem, Studio,
 };
 use crate::workspace::{
     now_iso, read_json, read_room, read_studio, slugify, validate_id, workspace_write_lock,
@@ -425,6 +425,109 @@ pub fn delete_canvas_card(
     if board.cards.len() == before {
         return Err(format!("Canvas card '{card_id}' not found"));
     }
+    board
+        .edges
+        .retain(|e| e.from_card != card_id && e.to_card != card_id);
+    write_json_atomic(&path, &board)
+}
+
+pub fn upsert_canvas_edge(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    mut edge: CanvasEdge,
+) -> Result<CanvasEdge, String> {
+    let from_id = edge.from_card.trim().to_string();
+    let to_id = edge.to_card.trim().to_string();
+    if from_id.is_empty() || to_id.is_empty() {
+        return Err("Canvas edge requires both fromCard and toCard".to_string());
+    }
+    if from_id == to_id {
+        return Err("Canvas edge cannot connect a card to itself".to_string());
+    }
+    edge.from_card = from_id;
+    edge.to_card = to_id;
+
+    if edge.from_side.trim().is_empty() {
+        edge.from_side = "auto".to_string();
+    }
+    if edge.to_side.trim().is_empty() {
+        edge.to_side = "auto".to_string();
+    }
+    if !matches!(
+        edge.from_side.as_str(),
+        "auto" | "top" | "right" | "bottom" | "left"
+    ) || !matches!(
+        edge.to_side.as_str(),
+        "auto" | "top" | "right" | "bottom" | "left"
+    ) {
+        return Err("Invalid edge anchor side (expected auto, top, right, bottom, or left)".to_string());
+    }
+
+    if edge.style.trim().is_empty() {
+        edge.style = "solid".to_string();
+    }
+    if !matches!(edge.style.as_str(), "solid" | "dashed") {
+        return Err(format!(
+            "Invalid edge style '{}' (expected solid or dashed)",
+            edge.style
+        ));
+    }
+
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut board: CanvasBoard = if path.exists() {
+        read_json(&path)?
+    } else {
+        CanvasBoard::default()
+    };
+
+    if !board.cards.iter().any(|c| c.id == edge.from_card) {
+        return Err(format!("Source card '{}' not found on canvas", edge.from_card));
+    }
+    if !board.cards.iter().any(|c| c.id == edge.to_card) {
+        return Err(format!("Target card '{}' not found on canvas", edge.to_card));
+    }
+
+    if edge.id.trim().is_empty() {
+        edge.id = next_id("edg");
+    }
+    if let Some(existing) = board.edges.iter_mut().find(|e| e.id == edge.id) {
+        if edge.created_at.is_empty() {
+            edge.created_at = existing.created_at.clone();
+        }
+        *existing = edge.clone();
+    } else {
+        if edge.created_at.is_empty() {
+            edge.created_at = now_iso();
+        }
+        board.edges.push(edge.clone());
+    }
+    write_json_atomic(&path, &board)?;
+    Ok(edge)
+}
+
+pub fn delete_canvas_edge(
+    root: &Path,
+    studio_id: &str,
+    room_id: &str,
+    edge_id: &str,
+) -> Result<(), String> {
+    let path = canvas_file_path(root, studio_id, room_id)?;
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    if !path.exists() {
+        return Err(format!("Canvas edge '{edge_id}' not found"));
+    }
+    let mut board: CanvasBoard = read_json(&path)?;
+    let before = board.edges.len();
+    board.edges.retain(|e| e.id != edge_id);
+    if board.edges.len() == before {
+        return Err(format!("Canvas edge '{edge_id}' not found"));
+    }
     write_json_atomic(&path, &board)
 }
 
@@ -829,6 +932,84 @@ mod tests {
         .unwrap();
         assert_eq!((c1.x, c1.y), (40.0, 40.0));
         assert_eq!((c2.x, c2.y), (280.0, 40.0));
+
+        // Canvas edges: upsert, edit, delete, and cascade cleanup on card delete
+        let edge1 = upsert_canvas_edge(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            CanvasEdge {
+                id: String::new(),
+                from_card: c1.id.clone(),
+                from_side: "auto".into(),
+                to_card: c2.id.clone(),
+                to_side: "auto".into(),
+                label: "depends on".into(),
+                colour: "#2dd4bf".into(),
+                style: "solid".into(),
+                created_at: String::new(),
+            },
+        )
+        .unwrap();
+        assert!(!edge1.id.is_empty());
+        assert_eq!(get_canvas(&tmp, &st.studio.id, &rm.id).unwrap().edges.len(), 1);
+
+        // Update edge label & style
+        let mut updated_edge = edge1.clone();
+        updated_edge.label = "feeds into".into();
+        updated_edge.style = "dashed".into();
+        let saved_edge = upsert_canvas_edge(&tmp, &st.studio.id, &rm.id, updated_edge).unwrap();
+        assert_eq!(saved_edge.label, "feeds into");
+        assert_eq!(saved_edge.style, "dashed");
+
+        // Self-loop rejected
+        assert!(upsert_canvas_edge(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            CanvasEdge {
+                id: String::new(),
+                from_card: c1.id.clone(),
+                from_side: "auto".into(),
+                to_card: c1.id.clone(),
+                to_side: "auto".into(),
+                label: String::new(),
+                colour: String::new(),
+                style: "solid".into(),
+                created_at: String::new(),
+            },
+        )
+        .is_err());
+
+        // Delete edge directly
+        delete_canvas_edge(&tmp, &st.studio.id, &rm.id, &edge1.id).unwrap();
+        assert!(get_canvas(&tmp, &st.studio.id, &rm.id)
+            .unwrap()
+            .edges
+            .is_empty());
+
+        // Re-create edge, then delete source card -> edge must cascade-delete
+        upsert_canvas_edge(
+            &tmp,
+            &st.studio.id,
+            &rm.id,
+            CanvasEdge {
+                id: String::new(),
+                from_card: c1.id.clone(),
+                from_side: "right".into(),
+                to_card: c2.id.clone(),
+                to_side: "left".into(),
+                label: "flow".into(),
+                colour: String::new(),
+                style: "solid".into(),
+                created_at: String::new(),
+            },
+        )
+        .unwrap();
+        delete_canvas_card(&tmp, &st.studio.id, &rm.id, &c1.id).unwrap();
+        let after_card_del = get_canvas(&tmp, &st.studio.id, &rm.id).unwrap();
+        assert_eq!(after_card_del.cards.len(), 1);
+        assert!(after_card_del.edges.is_empty());
 
         // Showcase artifact write
         let sh = pin_showcase_item(

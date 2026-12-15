@@ -208,8 +208,21 @@ export interface CanvasCard {
   updatedAt: string;
 }
 
+export interface CanvasEdge {
+  id: string;
+  fromCard: string;
+  fromSide: string;
+  toCard: string;
+  toSide: string;
+  label: string;
+  colour: string;
+  style: string;
+  createdAt: string;
+}
+
 export interface CanvasBoard {
   cards: CanvasCard[];
+  edges: CanvasEdge[];
 }
 
 export interface ShowcaseItem {

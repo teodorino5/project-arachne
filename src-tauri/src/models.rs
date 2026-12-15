@@ -65,6 +65,14 @@ fn default_card_colour() -> String {
     "#ffffff".to_string()
 }
 
+fn default_edge_side() -> String {
+    "auto".to_string()
+}
+
+fn default_edge_style() -> String {
+    "solid".to_string()
+}
+
 fn default_checklist_status() -> String {
     "open".to_string()
 }
@@ -313,11 +321,34 @@ pub struct CanvasCard {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasEdge {
+    #[serde(default)]
+    pub id: String,
+    pub from_card: String,
+    #[serde(default = "default_edge_side")]
+    pub from_side: String,
+    pub to_card: String,
+    #[serde(default = "default_edge_side")]
+    pub to_side: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub colour: String,
+    #[serde(default = "default_edge_style")]
+    pub style: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasBoard {
     #[serde(default)]
     pub cards: Vec<CanvasCard>,
+    #[serde(default)]
+    pub edges: Vec<CanvasEdge>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

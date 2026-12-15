@@ -1,7 +1,7 @@
 use crate::activity;
 use crate::agents::generate_token;
 use crate::models::{
-    ActivityActor, Agent, CanvasBoard, CanvasCard, CharacterVisualSpec, ChecklistDoc,
+    ActivityActor, Agent, CanvasBoard, CanvasCard, CanvasEdge, CharacterVisualSpec, ChecklistDoc,
     ChecklistItem, Room, SeedResult, ShowcaseIndex, ShowcaseItem, Studio,
 };
 use crate::workspace::{
@@ -339,7 +339,7 @@ fn default_seed_specs() -> Vec<SeedStudioSpec<'static>> {
     ]
 }
 
-fn anime_shorts_storyboard_cards(room_id: &str, ts: &str) -> Vec<CanvasCard> {
+fn anime_shorts_storyboard_board(room_id: &str, ts: &str) -> CanvasBoard {
     let entries = [
         (
             "hook",
@@ -353,7 +353,7 @@ fn anime_shorts_storyboard_cards(room_id: &str, ts: &str) -> Vec<CanvasCard> {
             "remotion",
             "Remotion 1080×1920 Scene Kit",
             "Render 30fps vertical composition with 100% original 2D/3D scene-kit visuals — zero anime-edit copyright risk.",
-            300.0,
+            340.0,
             40.0,
             "#2563eb",
         ),
@@ -361,21 +361,21 @@ fn anime_shorts_storyboard_cards(room_id: &str, ts: &str) -> Vec<CanvasCard> {
             "kokoro",
             "Kokoro ONNX Voiceover (am_puck)",
             "Generate crisp narration with am_puck / am_fenrir voice profiles and lock frame-accurate word caption sync.",
-            40.0,
-            210.0,
+            340.0,
+            240.0,
             "#0f766e",
         ),
         (
             "qa",
             "-14 LUFS & short_qa.py Pass",
             "Verify ffprobe -14 LUFS loudness, inspect short_qa.py frame stills, and schedule into the next Prague release slot.",
-            300.0,
-            210.0,
+            640.0,
+            240.0,
             "#b45309",
         ),
     ];
 
-    entries
+    let cards: Vec<CanvasCard> = entries
         .into_iter()
         .map(|(slug, title, text, x, y, colour)| CanvasCard {
             id: format!("crd-seed-anime-{room_id}-{slug}"),
@@ -393,7 +393,45 @@ fn anime_shorts_storyboard_cards(room_id: &str, ts: &str) -> Vec<CanvasCard> {
             created_at: ts.to_string(),
             updated_at: ts.to_string(),
         })
-        .collect()
+        .collect();
+
+    let edges = vec![
+        CanvasEdge {
+            id: format!("edg-seed-anime-{room_id}-1"),
+            from_card: format!("crd-seed-anime-{room_id}-hook"),
+            from_side: "right".to_string(),
+            to_card: format!("crd-seed-anime-{room_id}-remotion"),
+            to_side: "left".to_string(),
+            label: "storyboard".to_string(),
+            colour: "#2dd4bf".to_string(),
+            style: "solid".to_string(),
+            created_at: ts.to_string(),
+        },
+        CanvasEdge {
+            id: format!("edg-seed-anime-{room_id}-2"),
+            from_card: format!("crd-seed-anime-{room_id}-remotion"),
+            from_side: "bottom".to_string(),
+            to_card: format!("crd-seed-anime-{room_id}-kokoro"),
+            to_side: "top".to_string(),
+            label: "voice sync".to_string(),
+            colour: "#f59e0b".to_string(),
+            style: "solid".to_string(),
+            created_at: ts.to_string(),
+        },
+        CanvasEdge {
+            id: format!("edg-seed-anime-{room_id}-3"),
+            from_card: format!("crd-seed-anime-{room_id}-kokoro"),
+            from_side: "right".to_string(),
+            to_card: format!("crd-seed-anime-{room_id}-qa"),
+            to_side: "left".to_string(),
+            label: "frame & loudness QA".to_string(),
+            colour: "#2dd4bf".to_string(),
+            style: "solid".to_string(),
+            created_at: ts.to_string(),
+        },
+    ];
+
+    CanvasBoard { cards, edges }
 }
 
 pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
@@ -513,26 +551,72 @@ pub fn seed_default_studios(root: &Path) -> Result<SeedResult, String> {
                 let canvas = if spec.id == "anime-short-form-studio"
                     && matches!(rm_spec.id, "animation-render" | "scripts-hooks")
                 {
-                    CanvasBoard {
-                        cards: anime_shorts_storyboard_cards(rm_spec.id, &ts),
-                    }
+                    anime_shorts_storyboard_board(rm_spec.id, &ts)
                 } else if rm_spec.id == spec.canvas_room_id {
+                    let first_id = format!("crd-seed-{}-1", spec.id);
+                    let second_id = format!("crd-seed-{}-2", spec.id);
+                    let (second_title, second_text, edge_label) = match spec.id {
+                        "kdp" => (
+                            "Paperback & Kindle Export",
+                            "Format interior margins, verify AI disclosure checklist, and publish both editions.",
+                            "cleared for release",
+                        ),
+                        "roblox-games" => (
+                            "Pre-Launch Ship Gate",
+                            "Validate 360x640 phone UI, DataStore persistence, ProcessReceipt, and thumbnails.",
+                            "balance locked",
+                        ),
+                        _ => (
+                            "Next Milestone",
+                            "Follow-up deliverable ready for review.",
+                            "next step",
+                        ),
+                    };
                     CanvasBoard {
-                        cards: vec![CanvasCard {
-                            id: format!("crd-seed-{}", spec.id),
-                            card_type: "text".to_string(),
-                            title: spec.canvas_card_title.to_string(),
-                            text: Some(spec.canvas_card_text.to_string()),
-                            image: None,
-                            link: None,
-                            x: 40.0,
-                            y: 40.0,
-                            width: 240.0,
-                            height: 150.0,
-                            colour: "#ffffff".to_string(),
-                            author: "seed".to_string(),
+                        cards: vec![
+                            CanvasCard {
+                                id: first_id.clone(),
+                                card_type: "text".to_string(),
+                                title: spec.canvas_card_title.to_string(),
+                                text: Some(spec.canvas_card_text.to_string()),
+                                image: None,
+                                link: None,
+                                x: 40.0,
+                                y: 40.0,
+                                width: 240.0,
+                                height: 150.0,
+                                colour: spec.colour.to_string(),
+                                author: "seed".to_string(),
+                                created_at: ts.clone(),
+                                updated_at: ts.clone(),
+                            },
+                            CanvasCard {
+                                id: second_id.clone(),
+                                card_type: "text".to_string(),
+                                title: second_title.to_string(),
+                                text: Some(second_text.to_string()),
+                                image: None,
+                                link: None,
+                                x: 350.0,
+                                y: 40.0,
+                                width: 240.0,
+                                height: 150.0,
+                                colour: "#ffffff".to_string(),
+                                author: "seed".to_string(),
+                                created_at: ts.clone(),
+                                updated_at: ts.clone(),
+                            },
+                        ],
+                        edges: vec![CanvasEdge {
+                            id: format!("edg-seed-{}-1", spec.id),
+                            from_card: first_id,
+                            from_side: "right".to_string(),
+                            to_card: second_id,
+                            to_side: "left".to_string(),
+                            label: edge_label.to_string(),
+                            colour: spec.colour.to_string(),
+                            style: "solid".to_string(),
                             created_at: ts.clone(),
-                            updated_at: ts.clone(),
                         }],
                     }
                 } else {
@@ -705,11 +789,22 @@ mod tests {
         )
         .expect("animation-render canvas");
         assert_eq!(anim_canvas.cards.len(), 4);
+        assert_eq!(anim_canvas.edges.len(), 3);
 
         let scripts_canvas =
             crate::content::get_canvas(&tmp, "anime-short-form-studio", "scripts-hooks")
                 .expect("scripts-hooks canvas");
         assert_eq!(scripts_canvas.cards.len(), 4);
+        assert_eq!(scripts_canvas.edges.len(), 3);
+
+        let kdp_canvas = crate::content::get_canvas(&tmp, "kdp", "editorial-qa").unwrap();
+        assert_eq!(kdp_canvas.cards.len(), 2);
+        assert_eq!(kdp_canvas.edges.len(), 1);
+
+        let roblox_canvas =
+            crate::content::get_canvas(&tmp, "roblox-games", "design-balance").unwrap();
+        assert_eq!(roblox_canvas.cards.len(), 2);
+        assert_eq!(roblox_canvas.edges.len(), 1);
 
         let _ = fs::remove_dir_all(&tmp);
     }

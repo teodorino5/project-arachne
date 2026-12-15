@@ -7,6 +7,7 @@ import {
   ArachneConfig,
   CanvasBoard,
   CanvasCard,
+  CanvasEdge,
   CharacterVisualSpec,
   ChecklistDoc,
   ChecklistItem,
@@ -183,6 +184,12 @@ export const api = {
 
   deleteCanvasCard: (studioId: string, roomId: string, cardId: string) =>
     invoke<void>("delete_canvas_card", { studioId, roomId, cardId }),
+
+  upsertCanvasEdge: (studioId: string, roomId: string, edge: CanvasEdge) =>
+    invoke<CanvasEdge>("upsert_canvas_edge", { studioId, roomId, edge }),
+
+  deleteCanvasEdge: (studioId: string, roomId: string, edgeId: string) =>
+    invoke<void>("delete_canvas_edge", { studioId, roomId, edgeId }),
 
   getShowcase: (studioId: string, roomId: string | null = null) =>
     invoke<ShowcaseIndex>("get_showcase", { studioId, roomId }),

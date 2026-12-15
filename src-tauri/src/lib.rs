@@ -11,10 +11,10 @@ pub mod workspace;
 
 use models::{
     ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, ArachneConfig, CanvasBoard,
-    CanvasCard, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests, JoinSnippet,
-    McpStatus, MorningReport, NoteDocument, NoteSummary, PresetManifest, Room, SeedResult,
-    ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio, StudioWithRooms, WorkspaceEvent,
-    WorkspaceSnapshot,
+    CanvasCard, CanvasEdge, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests,
+    JoinSnippet, McpStatus, MorningReport, NoteDocument, NoteSummary, PresetManifest, Room,
+    SeedResult, ShowcaseIndex, ShowcaseItem, SpiderwebGraph, Studio, StudioWithRooms,
+    WorkspaceEvent, WorkspaceSnapshot,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -749,6 +749,62 @@ fn delete_canvas_card(
 }
 
 #[tauri::command]
+fn upsert_canvas_edge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    edge: CanvasEdge,
+) -> Result<CanvasEdge, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let saved = content::upsert_canvas_edge(&root, &studio_id, &room_id, edge)?;
+    log_and_emit(
+        &app,
+        &root,
+        "canvas.edge_upserted",
+        Some(studio_id),
+        Some(room_id),
+        if saved.label.trim().is_empty() {
+            format!("Connected canvas cards {} -> {}", saved.from_card, saved.to_card)
+        } else {
+            format!("Connected canvas cards ({})", saved.label.trim())
+        },
+        None,
+    );
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_canvas_edge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    edge_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_canvas_edge(&root, &studio_id, &room_id, &edge_id)?;
+    log_and_emit(
+        &app,
+        &root,
+        "canvas.edge_deleted",
+        Some(studio_id),
+        Some(room_id),
+        format!("Removed canvas connection {edge_id}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
 fn get_showcase(
     state: State<'_, AppState>,
     studio_id: String,
@@ -1104,6 +1160,8 @@ pub fn run() {
             pin_canvas_card,
             upsert_canvas_card,
             delete_canvas_card,
+            upsert_canvas_edge,
+            delete_canvas_edge,
             get_showcase,
             pin_showcase_item,
             delete_showcase_item,

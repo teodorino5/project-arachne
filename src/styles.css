@@ -2741,3 +2741,257 @@ button {
   background: transparent;
   cursor: pointer;
 }
+
+/* Interactive Canvas Board Connections, Ports, Pan/Zoom & Mini-Map */
+:root {
+  --canvas-edge-stroke: #64748b;
+}
+
+:root[data-theme="dark"] {
+  --canvas-edge-stroke: #94a3b8;
+}
+
+:root[data-preset="mission-control"] {
+  --canvas-edge-stroke: #2dd4bf;
+}
+
+.canvas-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.canvas-mode-hint {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  border: 1px solid var(--control);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.canvas-edge-inspector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  border: 1px solid var(--control);
+}
+
+.canvas-edge-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-edge-form input {
+  height: 28px;
+  width: 200px;
+  padding: 0 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.canvas-board-surface {
+  position: relative;
+  height: 500px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.canvas-board-surface:active {
+  cursor: grabbing;
+}
+
+.canvas-board-surface.connect-cursor {
+  cursor: crosshair;
+}
+
+.canvas-transform-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+.canvas-edges-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.canvas-edge-group {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.canvas-edge-hit {
+  pointer-events: stroke;
+}
+
+.canvas-edge-label-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  border: 1px solid var(--control);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.canvas-edge-label-pill.selected {
+  border-color: #2dd4bf;
+  color: #2dd4bf;
+}
+
+.canvas-card-item {
+  z-index: 2;
+}
+
+.canvas-card-item.connect-source {
+  outline: 2px solid #2dd4bf;
+  outline-offset: 2px;
+}
+
+/* 4 Edge Connection Ports */
+.canvas-port {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: #2dd4bf;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 4;
+  cursor: crosshair;
+}
+
+.canvas-card-item:hover .canvas-port,
+.canvas-board-surface.connect-cursor .canvas-port {
+  opacity: 1;
+}
+
+.canvas-port:hover {
+  transform: scale(1.28);
+}
+
+.canvas-port.port-top {
+  top: -6px;
+  left: 50%;
+  margin-left: -5.5px;
+}
+
+.canvas-port.port-right {
+  right: -6px;
+  top: 50%;
+  margin-top: -5.5px;
+}
+
+.canvas-port.port-bottom {
+  bottom: -6px;
+  left: 50%;
+  margin-left: -5.5px;
+}
+
+.canvas-port.port-left {
+  left: -6px;
+  top: 50%;
+  margin-top: -5.5px;
+}
+
+.canvas-card-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-card-edit-form input,
+.canvas-card-edit-form textarea {
+  width: 100%;
+  border: 1px solid rgba(24, 24, 23, 0.2);
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #181817;
+}
+
+/* Connected Spatial Mini-Map in Room Canvas Preview */
+.canvas-minimap-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--ground);
+  overflow: hidden;
+  transition: border-color 0.14s ease;
+}
+
+.canvas-minimap-btn:hover {
+  border-color: var(--control);
+}
+
+.canvas-minimap-svg {
+  display: block;
+  width: 100%;
+  height: 190px;
+}
+
+.minimap-card-rect {
+  fill: var(--surface);
+  stroke: var(--control);
+  stroke-width: 1.5;
+}
+
+.minimap-card-title {
+  fill: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+.minimap-card-text {
+  fill: var(--muted);
+  font-size: 12px;
+  font-family: var(--font);
+}
+
+.minimap-card-meta {
+  fill: var(--faint);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.minimap-label-bg {
+  fill: var(--raised);
+  stroke: var(--control);
+  stroke-width: 1;
+}
+
+.minimap-label-text {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--font);
+}
