@@ -173,6 +173,8 @@ pub fn ensure_workspace_initialized(root: &Path) -> Result<(ArachneConfig, Optio
         write_json_atomic(&approvals_path, &ApprovalsDoc::default())?;
     }
 
+    crate::presets::ensure_default_preset_unlocked(root)?;
+
     let config_path = root.join("arachne.json");
     if config_path.exists() {
         let mut cfg: ArachneConfig = read_json(&config_path)?;
@@ -414,6 +416,69 @@ pub fn delete_studio(root: &Path, id: String) -> Result<(), String> {
         return Err(format!("Studio '{id}' does not exist"));
     }
     fs::remove_dir_all(&studio_dir).map_err(|e| format!("Failed to delete studio '{id}': {e}"))
+}
+
+pub fn update_studio_toolbelt(
+    root: &Path,
+    studio_id: &str,
+    toolbelt: Vec<String>,
+) -> Result<Studio, String> {
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    validate_id(studio_id)?;
+    let studio_file = root.join("studios").join(studio_id).join("studio.json");
+    if !studio_file.exists() {
+        return Err(format!("Studio '{studio_id}' does not exist"));
+    }
+    let mut studio: Studio = read_json(&studio_file)?;
+    let mut cleaned: Vec<String> = Vec::new();
+    for item in toolbelt {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !cleaned.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+            cleaned.push(trimmed.to_string());
+        }
+    }
+    studio.toolbelt = cleaned;
+    studio.updated_at = now_iso();
+    write_json_atomic(&studio_file, &studio)?;
+    Ok(studio)
+}
+
+pub fn update_workspace_layout(
+    root: &Path,
+    layout: Vec<String>,
+    hidden_widgets: Vec<String>,
+) -> Result<ArachneConfig, String> {
+    let config_path = root.join("arachne.json");
+    if !config_path.exists() {
+        ensure_workspace_initialized(root)?;
+    }
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+    let mut cfg: ArachneConfig = read_json(&config_path)?;
+    let mut clean_layout = Vec::new();
+    for w in layout {
+        let trimmed = w.trim();
+        if !trimmed.is_empty() && !clean_layout.iter().any(|x| x == trimmed) {
+            clean_layout.push(trimmed.to_string());
+        }
+    }
+    let mut clean_hidden = Vec::new();
+    for w in hidden_widgets {
+        let trimmed = w.trim();
+        if !trimmed.is_empty() && !clean_hidden.iter().any(|x| x == trimmed) {
+            clean_hidden.push(trimmed.to_string());
+        }
+    }
+    cfg.layout = clean_layout;
+    cfg.hidden_widgets = clean_hidden;
+    write_json_atomic(&config_path, &cfg)?;
+    Ok(cfg)
 }
 
 pub fn create_room(

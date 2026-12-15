@@ -130,6 +130,130 @@ export interface JoinSnippet {
   claudeChatPrompt: string;
 }
 
+export interface PresetPalette {
+  floorLight: string;
+  floorDark: string;
+  wall: string;
+  trim: string;
+  desk: string;
+  deskTop: string;
+  accent: string;
+}
+
+export interface PresetManifest {
+  id: string;
+  name: string;
+  version: number;
+  description: string;
+  author: string;
+  frameMs: number;
+  palette: PresetPalette;
+  roomStyles: string[];
+}
+
+export interface CommunityManifest {
+  id: string;
+  name: string;
+  version: number;
+  description: string;
+  author: string;
+  tags: string[];
+  palette: Record<string, unknown> | null;
+}
+
+export interface CommunityManifests {
+  presets: PresetManifest[];
+  skills: CommunityManifest[];
+  themes: CommunityManifest[];
+}
+
+export interface NoteSummary {
+  filename: string;
+  scope: string;
+  studioId: string;
+  roomId: string | null;
+  bytes: number;
+  updatedAt: string;
+}
+
+export interface NoteDocument {
+  filename: string;
+  scope: string;
+  studioId: string;
+  roomId: string | null;
+  content: string;
+  bytes: number;
+  updatedAt: string;
+}
+
+export interface CanvasCard {
+  id: string;
+  type: string;
+  title: string;
+  text: string | null;
+  image: string | null;
+  link: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  colour: string;
+  author: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CanvasBoard {
+  cards: CanvasCard[];
+}
+
+export interface ShowcaseItem {
+  id: string;
+  title: string;
+  kind: string;
+  summary: string;
+  path: string | null;
+  url: string | null;
+  author: string;
+  pinnedAt: string;
+  studioId: string;
+  roomId: string | null;
+}
+
+export interface ShowcaseIndex {
+  items: ShowcaseItem[];
+}
+
+export interface ChecklistItem {
+  id: string;
+  question: string;
+  answer: string;
+  status: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface ChecklistDoc {
+  items: ChecklistItem[];
+}
+
+export const AGENT_STATES: AgentState[] = [
+  "working",
+  "researching",
+  "idle",
+  "blocked",
+  "done",
+];
+
+export const ROOM_STYLE_LABELS: Record<string, string> = {
+  "pixel-office": "Pixel Office",
+  "desk-loft": "Desk Loft",
+  "research-lab": "Research Lab",
+  "war-room": "War Room",
+  atelier: "Atelier",
+  "screening-room": "Screening Room",
+};
+
 export const STUDIO_COLOURS = [
   { label: "Forest", value: "#247b50" },
   { label: "Cobalt", value: "#2563eb" },

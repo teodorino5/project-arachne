@@ -7,6 +7,7 @@ import {
   Agent,
   ApprovalItem,
   McpStatus,
+  PresetManifest,
   Room,
   Studio,
   WorkspaceSnapshot,
@@ -17,6 +18,9 @@ import { RoomModal } from "./components/RoomModal";
 import { ActivityFeedPanel } from "./components/ActivityFeedPanel";
 import { ApprovalInboxDrawer } from "./components/ApprovalInboxDrawer";
 import { JoinSnippetModal } from "./components/JoinSnippetModal";
+import { PixelOfficeCanvas } from "./components/PixelOfficeCanvas";
+import { PixelAvatar } from "./components/PixelAvatar";
+import { PresetSwitcherModal } from "./components/PresetSwitcherModal";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
@@ -24,13 +28,16 @@ export function App() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
+  const [presets, setPresets] = useState<PresetManifest[]>([]);
   const [sinceOnly, setSinceOnly] = useState(false);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [inboxOpen, setInboxOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
 
   const [studioModal, setStudioModal] = useState<
     { mode: "create" } | { mode: "edit"; studio: Studio } | null
@@ -72,18 +79,21 @@ export function App() {
   const refresh = useCallback(async () => {
     try {
       setError(null);
-      const [data, feedData, agentList, approvalList, status] = await Promise.all([
-        api.getWorkspaceSnapshot(),
-        api.getActivityFeed(sinceOnly, 100),
-        api.listAgents(),
-        api.listApprovals(),
-        api.getMcpStatus(),
-      ]);
+      const [data, feedData, agentList, approvalList, status, presetList] =
+        await Promise.all([
+          api.getWorkspaceSnapshot(),
+          api.getActivityFeed(sinceOnly, 100),
+          api.listAgents(),
+          api.listApprovals(),
+          api.getMcpStatus(),
+          api.listPresets(),
+        ]);
       setSnapshot(data);
       setFeed(feedData);
       setAgents(agentList);
       setApprovals(approvalList);
       setMcpStatus(status);
+      setPresets(presetList);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -197,11 +207,26 @@ export function App() {
   const studios = snapshot?.studios ?? [];
   const activeStudio =
     studios.find((s) => s.id === activeStudioId) ?? null;
+  const activeRoom =
+    activeStudio?.rooms.find((r) => r.id === activeRoomId) ??
+    activeStudio?.rooms[0] ??
+    null;
+  const activePreset =
+    presets.find((p) => p.id === snapshot?.config.preset) ??
+    presets[0] ??
+    null;
   const totalRooms = studios.reduce((acc, s) => acc + s.rooms.length, 0);
   const approvedAgents = agents.filter((a) => a.approvalStatus === "approved");
   const pendingApprovals = approvals.filter((a) => a.status === "pending");
   const activeStudioAgents = activeStudio
     ? approvedAgents.filter((a) => a.studioId === activeStudio.id)
+    : [];
+  const activeRoomAgents = activeRoom
+    ? activeStudioAgents.filter(
+        (a) =>
+          a.roomId === activeRoom.id ||
+          (!a.roomId && activeStudio?.rooms[0]?.id === activeRoom.id)
+      )
     : [];
   const activeStudioPending = activeStudio
     ? pendingApprovals.filter((a) => a.studioId === activeStudio.id)
@@ -222,19 +247,24 @@ export function App() {
       <TopBar
         studios={studios}
         activeStudioId={activeStudio?.id ?? null}
+        activePresetName={activePreset?.name ?? "Pixel Office v1"}
         unreadByStudio={feed?.unreadByStudio ?? {}}
         pendingApprovalsCount={pendingApprovals.length}
         mcpRunning={mcpStatus?.running ?? false}
         workspacePath={snapshot?.workspacePath ?? ""}
         onSelectHome={() => {
           setActiveStudioId(null);
+          setActiveRoomId(null);
           setConfirmDeleteStudio(null);
         }}
         onSelectStudio={(id) => {
           setActiveStudioId(id);
+          const nextStudio = studios.find((s) => s.id === id);
+          setActiveRoomId(nextStudio?.rooms[0]?.id ?? null);
           setConfirmDeleteStudio(null);
         }}
         onNewStudio={() => setStudioModal({ mode: "create" })}
+        onOpenPresets={() => setPresetsOpen(true)}
         onOpenConnect={() => setConnectOpen(true)}
         onOpenInbox={() => setInboxOpen(true)}
         onSwitchWorkspace={() => void handleSwitchWorkspace()}
@@ -474,6 +504,50 @@ export function App() {
               </div>
             </div>
 
+            {activeRoom && (
+              <section className="card">
+                <div className="section-header">
+                  <div className="room-selector-row">
+                    <h2 className="section-title">{activeRoom.name}</h2>
+                    {activeStudio.rooms.length > 1 && (
+                      <div className="room-tabs-inline">
+                        {activeStudio.rooms.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className={`filter-chip ${
+                              activeRoom.id === r.id ? "active" : ""
+                            }`}
+                            onClick={() => setActiveRoomId(r.id)}
+                          >
+                            {r.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <span className="mono-path">rooms/{activeRoom.id}</span>
+                </div>
+
+                <PixelOfficeCanvas
+                  room={activeRoom}
+                  studioColour={activeStudio.colour}
+                  agents={activeRoomAgents}
+                  allRooms={activeStudio.rooms}
+                  preset={activePreset}
+                  onChangeRoomStyle={async (style) => {
+                    await api.setRoomStyle(activeStudio.id, activeRoom.id, style);
+                    await refresh();
+                  }}
+                  onUpdateAgent={async (agentId, updates) => {
+                    await api.updateAgentAssignment(agentId, updates);
+                    await refreshAgents();
+                  }}
+                  onOpenConnect={() => setConnectOpen(true)}
+                />
+              </section>
+            )}
+
             <section>
               <div className="section-header">
                 <h2 className="section-title">Rooms</h2>
@@ -505,8 +579,17 @@ export function App() {
                       (a) => a.roomId === r.id
                     );
                     return (
-                      <div key={r.id} className="room-card">
-                        <div>
+                      <div
+                        key={r.id}
+                        className={`room-card ${
+                          activeRoom?.id === r.id ? "room-card-active" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          className="studio-card-btn"
+                          onClick={() => setActiveRoomId(r.id)}
+                        >
                           <div className="card-title-row">
                             <span>{r.name}</span>
                             {roomAgents.length > 0 && (
@@ -539,7 +622,7 @@ export function App() {
                               ))}
                             </div>
                           )}
-                        </div>
+                        </button>
 
                         <div className="card-foot">
                           <span className="mono-path">rooms/{r.id}</span>
@@ -586,22 +669,11 @@ export function App() {
                 <div className="agent-summary-strip">
                   {activeStudioAgents.map((a) => (
                     <div key={a.id} className="agent-summary-card">
-                      <div
-                        className="agent-visual-badge"
-                        style={{
-                          backgroundColor: a.visualSpec.primaryColour,
-                          borderColor: a.visualSpec.secondaryColour,
-                        }}
-                      >
-                        <span>
-                          {a.name
-                            .split(/\s+/)
-                            .filter(Boolean)
-                            .slice(0, 2)
-                            .map((p) => p[0]?.toUpperCase() ?? "")
-                            .join("")}
-                        </span>
-                      </div>
+                      <PixelAvatar
+                        spec={a.visualSpec}
+                        state={a.state}
+                        size={42}
+                      />
                       <div className="agent-summary-body">
                         <div className="agent-summary-head">
                           <span className="agent-summary-name">{a.name}</span>
@@ -675,6 +747,17 @@ export function App() {
           initialStudioId={activeStudio?.id ?? null}
           mcpStatus={mcpStatus}
           onClose={() => setConnectOpen(false)}
+        />
+      )}
+
+      {presetsOpen && (
+        <PresetSwitcherModal
+          activePresetId={snapshot?.config.preset ?? "pixel-office"}
+          onSelectPreset={async (presetId) => {
+            await api.setActivePreset(presetId);
+            await refresh();
+          }}
+          onClose={() => setPresetsOpen(false)}
         />
       )}
     </div>

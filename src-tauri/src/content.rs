@@ -278,10 +278,11 @@ pub fn delete_note(
     root: &Path,
     studio_id: &str,
     room_id: Option<&str>,
+    scope: Option<&str>,
     filename: &str,
 ) -> Result<(), String> {
     let (path, resolved_scope, _, clean_name) =
-        resolve_note_location(root, studio_id, room_id, None, filename)?;
+        resolve_note_location(root, studio_id, room_id, scope, filename)?;
     let _guard = workspace_write_lock()
         .lock()
         .map_err(|_| "Workspace write lock poisoned".to_string())?;
@@ -656,6 +657,87 @@ pub fn answer_checklist_item(
     Ok(updated)
 }
 
+pub fn add_checklist_question(
+    root: &Path,
+    studio_id: &str,
+    question: &str,
+) -> Result<ChecklistDoc, String> {
+    validate_id(studio_id)?;
+    let clean_q = question.trim();
+    if clean_q.is_empty() {
+        return Err("Checklist question cannot be empty".to_string());
+    }
+
+    let studio_file = root.join("studios").join(studio_id).join("studio.json");
+    let checklist_path = root.join("studios").join(studio_id).join("checklist.json");
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+
+    if !studio_file.exists() {
+        return Err(format!("Studio '{studio_id}' does not exist"));
+    }
+    let mut studio: Studio = read_json(&studio_file)?;
+    if !studio
+        .checklist_questions
+        .iter()
+        .any(|q| q.trim().eq_ignore_ascii_case(clean_q))
+    {
+        studio.checklist_questions.push(clean_q.to_string());
+        studio.updated_at = now_iso();
+        write_json_atomic(&studio_file, &studio)?;
+    }
+
+    let mut doc: ChecklistDoc = if checklist_path.exists() {
+        read_json(&checklist_path)?
+    } else {
+        ChecklistDoc::default()
+    };
+    reconcile_checklist_doc(&studio, &mut doc);
+    write_json_atomic(&checklist_path, &doc)?;
+    Ok(doc)
+}
+
+pub fn delete_checklist_item(
+    root: &Path,
+    studio_id: &str,
+    item_id: &str,
+) -> Result<ChecklistDoc, String> {
+    validate_id(studio_id)?;
+    let studio_file = root.join("studios").join(studio_id).join("studio.json");
+    let checklist_path = root.join("studios").join(studio_id).join("checklist.json");
+    let _guard = workspace_write_lock()
+        .lock()
+        .map_err(|_| "Workspace write lock poisoned".to_string())?;
+
+    if !studio_file.exists() {
+        return Err(format!("Studio '{studio_id}' does not exist"));
+    }
+    let mut studio: Studio = read_json(&studio_file)?;
+    let mut doc: ChecklistDoc = if checklist_path.exists() {
+        read_json(&checklist_path)?
+    } else {
+        ChecklistDoc::default()
+    };
+
+    let removed_question = doc
+        .items
+        .iter()
+        .find(|i| i.id == item_id)
+        .map(|i| i.question.clone())
+        .ok_or_else(|| format!("Checklist item '{item_id}' not found"))?;
+
+    doc.items.retain(|i| i.id != item_id);
+    studio
+        .checklist_questions
+        .retain(|q| !q.trim().eq_ignore_ascii_case(removed_question.trim()));
+    studio.updated_at = now_iso();
+
+    write_json_atomic(&studio_file, &studio)?;
+    write_json_atomic(&checklist_path, &doc)?;
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -788,6 +870,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answered.status, "answered");
+
+        // Add & delete checklist questions
+        let after_add = add_checklist_question(&tmp, &st.studio.id, "Are icons packed?").unwrap();
+        assert_eq!(after_add.items.len(), 2);
+        let new_id = after_add
+            .items
+            .iter()
+            .find(|i| i.question == "Are icons packed?")
+            .unwrap()
+            .id
+            .clone();
+        let after_del = delete_checklist_item(&tmp, &st.studio.id, &new_id).unwrap();
+        assert_eq!(after_del.items.len(), 1);
+
+        // Toolbelt CRUD
+        let updated_studio = crate::workspace::update_studio_toolbelt(
+            &tmp,
+            &st.studio.id,
+            vec![
+                "Roblox Studio MCP".into(),
+                "  roblox studio mcp  ".into(),
+                "PIL Sprite Packer".into(),
+                "".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            updated_studio.toolbelt,
+            vec!["Roblox Studio MCP", "PIL Sprite Packer"]
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

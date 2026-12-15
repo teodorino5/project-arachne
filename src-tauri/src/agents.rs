@@ -55,6 +55,62 @@ pub fn list_agents(root: &Path) -> Result<Vec<Agent>, String> {
     Ok(agents)
 }
 
+pub fn list_room_agents(
+    root: &Path,
+    studio_id: &str,
+    room_id: Option<&str>,
+) -> Result<Vec<Agent>, String> {
+    validate_id(studio_id)?;
+    if let Some(rid) = room_id {
+        validate_id(rid)?;
+    }
+    let agents = list_agents(root)?;
+    Ok(agents
+        .into_iter()
+        .filter(|a| {
+            a.studio_id.as_deref() == Some(studio_id)
+                && match room_id {
+                    Some(rid) => a.room_id.as_deref() == Some(rid),
+                    None => true,
+                }
+        })
+        .collect())
+}
+
+pub fn update_agent_character_human(
+    root: &Path,
+    agent_id: &str,
+    visual_spec: CharacterVisualSpec,
+) -> Result<Agent, String> {
+    validate_id(agent_id)?;
+    let agent = {
+        let _guard = workspace_write_lock()
+            .lock()
+            .map_err(|_| "Workspace write lock poisoned".to_string())?;
+        let path = root.join("agents").join(format!("{agent_id}.json"));
+        if !path.exists() {
+            return Err(format!("Agent '{agent_id}' not found"));
+        }
+        let mut agent: Agent = read_json(&path)?;
+        agent.visual_spec = visual_spec;
+        agent.updated_at = now_iso();
+        write_json_atomic(&path, &agent)?;
+        agent
+    };
+
+    let _ = activity::append_event(
+        root,
+        "agent.character_updated",
+        ActivityActor::human(),
+        agent.studio_id.clone(),
+        agent.room_id.clone(),
+        format!("Updated appearance for {}", agent.name),
+        None,
+    );
+
+    Ok(agent)
+}
+
 pub fn read_agent(root: &Path, agent_id: &str) -> Result<Agent, String> {
     validate_id(agent_id)?;
     let path = root.join("agents").join(format!("{agent_id}.json"));
@@ -940,6 +996,21 @@ mod tests {
         .unwrap();
         let (rej, _) = decide_approval(&tmp, &action_apr.id, "rejected", None).unwrap();
         assert_eq!(rej.status, "rejected");
+
+        // Room filtering & human character spec update
+        let in_room = list_room_agents(&tmp, &st.studio.id, Some(&rm.id)).unwrap();
+        assert_eq!(in_room.len(), 1);
+        assert_eq!(in_room[0].id, agent.id);
+        let other_room = list_room_agents(&tmp, &st.studio.id, Some("other-room")).unwrap();
+        assert!(other_room.is_empty());
+
+        let mut custom_spec = CharacterVisualSpec::default();
+        custom_spec.body = "blazer".into();
+        custom_spec.accessory = "glasses".into();
+        custom_spec.prop = "book".into();
+        let updated_char =
+            update_agent_character_human(&tmp, &agent.id, custom_spec.clone()).unwrap();
+        assert_eq!(updated_char.visual_spec, custom_spec);
 
         let _ = fs::remove_dir_all(&tmp);
     }

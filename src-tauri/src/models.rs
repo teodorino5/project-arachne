@@ -416,6 +416,157 @@ pub struct JoinSnippet {
     pub claude_chat_prompt: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetPalette {
+    pub floor_light: String,
+    pub floor_dark: String,
+    pub wall: String,
+    pub trim: String,
+    pub desk: String,
+    pub desk_top: String,
+    pub accent: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetManifest {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub description: String,
+    pub author: String,
+    pub frame_ms: u64,
+    pub palette: PresetPalette,
+    #[serde(default)]
+    pub room_styles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityManifest {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub description: String,
+    pub author: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub palette: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityManifests {
+    #[serde(default)]
+    pub presets: Vec<PresetManifest>,
+    #[serde(default)]
+    pub skills: Vec<CommunityManifest>,
+    #[serde(default)]
+    pub themes: Vec<CommunityManifest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CeoAlert {
+    pub id: String,
+    pub severity: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub studio_id: Option<String>,
+    pub room_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub days_stale: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleSuggestion {
+    pub id: String,
+    pub title: String,
+    pub cadence: String,
+    pub reason: String,
+    pub studio_id: Option<String>,
+    pub room_id: Option<String>,
+    pub event_kind: String,
+    pub occurrences: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioDigest {
+    pub studio_id: String,
+    pub studio_name: String,
+    pub colour: String,
+    pub recent_events: usize,
+    pub active_agents: usize,
+    pub blocked_agents: usize,
+    pub open_checklist_items: usize,
+    pub last_activity_at: Option<String>,
+    pub days_since_activity: Option<i64>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MorningReport {
+    pub generated_at: String,
+    pub window_hours: i64,
+    pub stale_threshold_days: i64,
+    pub headline: String,
+    pub total_events_window: usize,
+    pub total_studios: usize,
+    pub total_agents: usize,
+    pub active_agents: usize,
+    pub blocked_agents: usize,
+    pub pending_approvals: usize,
+    pub open_checklist_items: usize,
+    pub stale_studios: usize,
+    pub alerts: Vec<CeoAlert>,
+    pub suggestions: Vec<ScheduleSuggestion>,
+    pub studio_digests: Vec<StudioDigest>,
+    pub markdown_summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpiderwebNode {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub studio_id: Option<String>,
+    pub room_id: Option<String>,
+    pub colour: String,
+    pub health: String,
+    pub glow: f64,
+    pub agent_count: usize,
+    pub active_agent_count: usize,
+    pub blocked_agent_count: usize,
+    pub recent_events: usize,
+    pub last_activity_at: Option<String>,
+    pub days_stale: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpiderwebEdge {
+    pub from: String,
+    pub to: String,
+    pub health: String,
+    pub glow: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpiderwebGraph {
+    pub generated_at: String,
+    pub stale_threshold_days: i64,
+    pub nodes: Vec<SpiderwebNode>,
+    pub edges: Vec<SpiderwebEdge>,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
     AgentsChanged,

@@ -4,10 +4,13 @@ pub mod content;
 pub mod mcp_server;
 pub mod mcp_tools;
 pub mod models;
+pub mod presets;
 pub mod workspace;
 
 use models::{
-    ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, JoinSnippet, McpStatus, Room,
+    ActivityActor, ActivityEvent, ActivityFeed, Agent, ApprovalItem, ArachneConfig, CanvasBoard,
+    CanvasCard, CharacterVisualSpec, ChecklistDoc, ChecklistItem, CommunityManifests, JoinSnippet,
+    McpStatus, NoteDocument, NoteSummary, PresetManifest, Room, ShowcaseIndex, ShowcaseItem,
     Studio, StudioWithRooms, WorkspaceEvent, WorkspaceSnapshot,
 };
 use std::path::PathBuf;
@@ -353,6 +356,42 @@ fn list_agents(state: State<'_, AppState>) -> Result<Vec<Agent>, String> {
 }
 
 #[tauri::command]
+fn list_room_agents(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+) -> Result<Vec<Agent>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    agents::list_room_agents(&root, &studio_id, room_id.as_deref())
+}
+
+#[tauri::command]
+fn update_agent_character(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    agent_id: String,
+    visual_spec: CharacterVisualSpec,
+) -> Result<Agent, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let updated = agents::update_agent_character_human(&root, &agent_id, visual_spec)?;
+    let _ = app.emit("arachne:agents", true);
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
 fn list_approvals(state: State<'_, AppState>) -> Result<Vec<ApprovalItem>, String> {
     let root = state
         .workspace_path
@@ -428,6 +467,491 @@ fn remove_agent(
     Ok(())
 }
 
+#[tauri::command]
+fn list_presets(state: State<'_, AppState>) -> Result<Vec<PresetManifest>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    presets::list_presets(&root)
+}
+
+#[tauri::command]
+fn set_active_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    preset_id: String,
+) -> Result<ArachneConfig, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let cfg = presets::set_active_preset(&root, &preset_id)?;
+    let _ = app.emit("arachne:workspace", true);
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn list_community_manifests(state: State<'_, AppState>) -> Result<CommunityManifests, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    presets::list_community_manifests(&root)
+}
+
+#[tauri::command]
+fn set_room_style(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    style: String,
+) -> Result<Room, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let room = presets::set_room_style(&root, &studio_id, &room_id, &style)?;
+    let _ = app.emit("arachne:workspace", true);
+    if let Ok(events) = activity::read_events(&root, None, 1) {
+        if let Some(latest) = events.first() {
+            let _ = app.emit("arachne:activity", latest);
+        }
+    }
+    Ok(room)
+}
+
+#[tauri::command]
+fn list_notes(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    scope: Option<String>,
+) -> Result<Vec<NoteSummary>, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::list_notes(&root, &studio_id, room_id.as_deref(), scope.as_deref())
+}
+
+#[tauri::command]
+fn read_note(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    scope: Option<String>,
+    filename: String,
+) -> Result<NoteDocument, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::read_note(
+        &root,
+        &studio_id,
+        room_id.as_deref(),
+        scope.as_deref(),
+        &filename,
+    )
+}
+
+#[tauri::command]
+fn write_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    scope: Option<String>,
+    filename: String,
+    content: String,
+) -> Result<NoteDocument, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let doc = crate::content::write_note(
+        &root,
+        &studio_id,
+        room_id.as_deref(),
+        scope.as_deref(),
+        &filename,
+        &content,
+    )?;
+    log_and_emit(
+        &app,
+        &root,
+        "note.written",
+        Some(studio_id),
+        doc.room_id.clone(),
+        format!("Saved {} note {}", doc.scope, doc.filename),
+        None,
+    );
+    Ok(doc)
+}
+
+#[tauri::command]
+fn delete_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    scope: Option<String>,
+    filename: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_note(
+        &root,
+        &studio_id,
+        room_id.as_deref(),
+        scope.as_deref(),
+        &filename,
+    )?;
+    log_and_emit(
+        &app,
+        &root,
+        "note.deleted",
+        Some(studio_id),
+        room_id,
+        format!("Deleted note {filename}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn get_canvas(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+) -> Result<CanvasBoard, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::get_canvas(&root, &studio_id, &room_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn pin_canvas_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    card_type: String,
+    title: Option<String>,
+    text: Option<String>,
+    image: Option<String>,
+    link: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    colour: Option<String>,
+) -> Result<CanvasCard, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let card = content::pin_canvas_card(
+        &root,
+        &studio_id,
+        &room_id,
+        &card_type,
+        title,
+        text,
+        image,
+        link,
+        x,
+        y,
+        colour,
+        "human".to_string(),
+    )?;
+    log_and_emit(
+        &app,
+        &root,
+        "canvas.pinned",
+        Some(studio_id),
+        Some(room_id),
+        format!(
+            "Pinned canvas card {}",
+            if card.title.is_empty() {
+                card.card_type.as_str()
+            } else {
+                card.title.as_str()
+            }
+        ),
+        None,
+    );
+    Ok(card)
+}
+
+#[tauri::command]
+fn upsert_canvas_card(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    card: CanvasCard,
+) -> Result<CanvasCard, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::upsert_canvas_card(&root, &studio_id, &room_id, card)
+}
+
+#[tauri::command]
+fn delete_canvas_card(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: String,
+    card_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_canvas_card(&root, &studio_id, &room_id, &card_id)?;
+    log_and_emit(
+        &app,
+        &root,
+        "canvas.deleted",
+        Some(studio_id),
+        Some(room_id),
+        format!("Removed canvas card {card_id}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn get_showcase(
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+) -> Result<ShowcaseIndex, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::get_showcase(&root, &studio_id, room_id.as_deref())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn pin_showcase_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    title: String,
+    kind: String,
+    summary: String,
+    path: Option<String>,
+    url: Option<String>,
+    artifact_content: Option<String>,
+) -> Result<ShowcaseItem, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let item = content::pin_showcase_item(
+        &root,
+        &studio_id,
+        room_id.as_deref(),
+        title,
+        kind,
+        summary,
+        path,
+        url,
+        artifact_content,
+        "human".to_string(),
+    )?;
+    log_and_emit(
+        &app,
+        &root,
+        "showcase.pinned",
+        Some(studio_id),
+        room_id,
+        format!("Pinned showcase item {}", item.title),
+        None,
+    );
+    Ok(item)
+}
+
+#[tauri::command]
+fn delete_showcase_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    room_id: Option<String>,
+    item_id: String,
+) -> Result<(), String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::delete_showcase_item(&root, &studio_id, room_id.as_deref(), &item_id)?;
+    log_and_emit(
+        &app,
+        &root,
+        "showcase.deleted",
+        Some(studio_id),
+        room_id,
+        format!("Removed showcase item {item_id}"),
+        None,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn get_checklist(state: State<'_, AppState>, studio_id: String) -> Result<ChecklistDoc, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    content::get_checklist(&root, &studio_id)
+}
+
+#[tauri::command]
+fn answer_checklist_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    question_id: Option<String>,
+    question: Option<String>,
+    answer: String,
+    status: Option<String>,
+) -> Result<ChecklistItem, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let item = content::answer_checklist_item(
+        &root,
+        &studio_id,
+        question_id.as_deref(),
+        question.as_deref(),
+        &answer,
+        status.as_deref(),
+        "human",
+    )?;
+    log_and_emit(
+        &app,
+        &root,
+        "checklist.updated",
+        Some(studio_id),
+        None,
+        format!("Updated checklist: {}", item.question),
+        None,
+    );
+    Ok(item)
+}
+
+#[tauri::command]
+fn add_checklist_question(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    question: String,
+) -> Result<ChecklistDoc, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let doc = content::add_checklist_question(&root, &studio_id, &question)?;
+    let _ = app.emit("arachne:workspace", true);
+    log_and_emit(
+        &app,
+        &root,
+        "checklist.question_added",
+        Some(studio_id),
+        None,
+        format!("Added checklist question: {}", question.trim()),
+        None,
+    );
+    Ok(doc)
+}
+
+#[tauri::command]
+fn delete_checklist_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    item_id: String,
+) -> Result<ChecklistDoc, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let doc = content::delete_checklist_item(&root, &studio_id, &item_id)?;
+    let _ = app.emit("arachne:workspace", true);
+    log_and_emit(
+        &app,
+        &root,
+        "checklist.deleted",
+        Some(studio_id),
+        None,
+        format!("Removed checklist item {item_id}"),
+        None,
+    );
+    Ok(doc)
+}
+
+#[tauri::command]
+fn update_studio_toolbelt(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    studio_id: String,
+    toolbelt: Vec<String>,
+) -> Result<Studio, String> {
+    let root = state
+        .workspace_path
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .clone();
+    let studio = workspace::update_studio_toolbelt(&root, &studio_id, toolbelt)?;
+    let _ = app.emit("arachne:workspace", true);
+    log_and_emit(
+        &app,
+        &root,
+        "studio.toolbelt_updated",
+        Some(studio_id),
+        None,
+        format!("Updated toolbelt for {}", studio.name),
+        None,
+    );
+    Ok(studio)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -492,10 +1016,32 @@ pub fn run() {
             get_mcp_status,
             get_join_snippet,
             list_agents,
+            list_room_agents,
+            update_agent_character,
             list_approvals,
             decide_approval,
             update_agent_assignment,
             remove_agent,
+            list_presets,
+            set_active_preset,
+            list_community_manifests,
+            set_room_style,
+            list_notes,
+            read_note,
+            write_note,
+            delete_note,
+            get_canvas,
+            pin_canvas_card,
+            upsert_canvas_card,
+            delete_canvas_card,
+            get_showcase,
+            pin_showcase_item,
+            delete_showcase_item,
+            get_checklist,
+            answer_checklist_item,
+            add_checklist_question,
+            delete_checklist_item,
+            update_studio_toolbelt,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Arachne");

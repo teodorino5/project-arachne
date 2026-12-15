@@ -4,8 +4,11 @@ import {
   ActivityFeed,
   Agent,
   ApprovalItem,
+  ArachneConfig,
+  CommunityManifests,
   JoinSnippet,
   McpStatus,
+  PresetManifest,
   Room,
   Studio,
   WorkspaceSnapshot,
@@ -82,4 +85,21 @@ export const api = {
     }),
 
   removeAgent: (agentId: string) => invoke<void>("remove_agent", { agentId }),
+
+  listPresets: () => invoke<PresetManifest[]>("list_presets"),
+
+  setActivePreset: (presetId: string) =>
+    invoke<ArachneConfig>("set_active_preset", { presetId }),
+
+  listCommunityManifests: () =>
+    invoke<CommunityManifests>("list_community_manifests"),
+
+  setRoomStyle: (studioId: string, roomId: string, style: string) =>
+    invoke<Room>("set_room_style", { studioId, roomId, style }),
+
+  listRoomAgents: (studioId: string, roomId: string | null = null) =>
+    invoke<Agent[]>("list_room_agents", { studioId, roomId }),
+
+  updateAgentCharacter: (agentId: string, visualSpec: import("./types").CharacterVisualSpec) =>
+    invoke<Agent>("update_agent_character", { agentId, visualSpec }),
 };

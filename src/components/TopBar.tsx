@@ -3,6 +3,7 @@ import { Studio } from "../types";
 interface TopBarProps {
   studios: Studio[];
   activeStudioId: string | null;
+  activePresetName: string;
   unreadByStudio: Record<string, number>;
   pendingApprovalsCount: number;
   mcpRunning: boolean;
@@ -10,6 +11,7 @@ interface TopBarProps {
   onSelectHome: () => void;
   onSelectStudio: (id: string) => void;
   onNewStudio: () => void;
+  onOpenPresets: () => void;
   onOpenConnect: () => void;
   onOpenInbox: () => void;
   onSwitchWorkspace: () => void;
@@ -24,6 +26,7 @@ function compactPath(fullPath: string): string {
 export function TopBar({
   studios,
   activeStudioId,
+  activePresetName,
   unreadByStudio,
   pendingApprovalsCount,
   mcpRunning,
@@ -31,6 +34,7 @@ export function TopBar({
   onSelectHome,
   onSelectStudio,
   onNewStudio,
+  onOpenPresets,
   onOpenConnect,
   onOpenInbox,
   onSwitchWorkspace,
@@ -115,6 +119,15 @@ export function TopBar({
       </nav>
 
       <div className="topbar-right">
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onOpenPresets}
+          title={`Visual preset: ${activePresetName}`}
+        >
+          <span>{activePresetName}</span>
+        </button>
+
         <button
           type="button"
           className="btn btn-sm"
