@@ -82,6 +82,22 @@ export function App() {
   const [seedingStudios, setSeedingStudios] = useState(false);
   const [seedNotice, setSeedNotice] = useState<string | null>(null);
   const [sinceOnly, setSinceOnly] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      return localStorage.getItem("arachne:theme") === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("arachne:theme", theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
   const [activeStudioId, setActiveStudioId] = useState<string | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [studioTab, setStudioTab] = useState<StudioTab>("overview");
@@ -372,6 +388,7 @@ export function App() {
         studios={studios}
         activeStudioId={activeStudio?.id ?? null}
         activePresetName={activePreset?.name ?? "Pixel Office v1"}
+        theme={theme}
         unreadByStudio={feed?.unreadByStudio ?? {}}
         pendingApprovalsCount={pendingApprovals.length}
         mcpRunning={mcpStatus?.running ?? false}
@@ -390,6 +407,7 @@ export function App() {
         }}
         onNewStudio={() => setStudioModal({ mode: "create" })}
         onOpenPresets={() => setPresetsOpen(true)}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onOpenConnect={() => setConnectOpen(true)}
         onOpenInbox={() => setInboxOpen(true)}
         onSwitchWorkspace={() => void handleSwitchWorkspace()}
@@ -526,6 +544,7 @@ export function App() {
                     <SpiderwebCanvas
                       key="spiderweb"
                       graph={spiderweb}
+                      theme={theme}
                       onSelectStudio={openStudioAndRoom}
                     />
                   );
@@ -832,6 +851,7 @@ export function App() {
                   agents={activeRoomAgents}
                   allRooms={activeStudio.rooms}
                   preset={activePreset}
+                  theme={theme}
                   onChangeRoomStyle={async (style) => {
                     await api.setRoomStyle(activeStudio.id, activeRoom.id, style);
                     await refresh();

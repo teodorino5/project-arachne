@@ -19,6 +19,7 @@ interface PixelOfficeCanvasProps {
   agents: Agent[];
   allRooms: Room[];
   preset: PresetManifest | null;
+  theme?: "dark" | "light";
   onChangeRoomStyle: (style: string) => Promise<void>;
   onUpdateAgent: (
     agentId: string,
@@ -37,6 +38,7 @@ export function PixelOfficeCanvas({
   agents,
   allRooms,
   preset,
+  theme = "light",
   onChangeRoomStyle,
   onUpdateAgent,
   onOpenConnect,
@@ -165,6 +167,7 @@ export function PixelOfficeCanvas({
       frame,
       selectedAgentId,
       hoveredAgentId,
+      theme,
     });
   }, [
     canvasWidth,
@@ -176,6 +179,7 @@ export function PixelOfficeCanvas({
     frame,
     selectedAgentId,
     hoveredAgentId,
+    theme,
   ]);
 
   function findAgentAt(clientX: number, clientY: number): Agent | null {

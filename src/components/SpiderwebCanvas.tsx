@@ -3,6 +3,7 @@ import { SpiderwebGraph, SpiderwebNode } from "../types";
 
 interface SpiderwebCanvasProps {
   graph: SpiderwebGraph | null;
+  theme?: "dark" | "light";
   onSelectStudio: (studioId: string, roomId?: string | null) => void;
 }
 
@@ -15,6 +16,7 @@ interface PositionedNode {
 
 export function SpiderwebCanvas({
   graph,
+  theme = "light",
   onSelectStudio,
 }: SpiderwebCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -106,8 +108,10 @@ export function SpiderwebCanvas({
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    const dark = theme === "dark";
+
     // Calm flat background
-    ctx.fillStyle = "#faf9f6";
+    ctx.fillStyle = dark ? "#121215" : "#faf9f6";
     ctx.fillRect(0, 0, width, height);
 
     const cx = width / 2;
@@ -116,7 +120,9 @@ export function SpiderwebCanvas({
     const roomRingR = Math.min(width * 0.42, height * 0.44);
 
     // Subtle concentric spiderweb silk rings
-    ctx.strokeStyle = "rgba(24, 24, 23, 0.055)";
+    ctx.strokeStyle = dark
+      ? "rgba(244, 244, 245, 0.08)"
+      : "rgba(24, 24, 23, 0.055)";
     ctx.lineWidth = 1;
     for (const r of [studioRingR * 0.52, studioRingR, roomRingR]) {
       ctx.beginPath();
@@ -181,17 +187,23 @@ export function SpiderwebCanvas({
       ctx.save();
       if (isStale) {
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = "rgba(120, 120, 114, 0.34)";
+        ctx.strokeStyle = dark
+          ? "rgba(161, 161, 170, 0.28)"
+          : "rgba(120, 120, 114, 0.34)";
         ctx.lineWidth = 1;
       } else if (isBlocked) {
-        ctx.strokeStyle = "rgba(185, 28, 28, 0.55)";
+        ctx.strokeStyle = dark
+          ? "rgba(248, 113, 113, 0.65)"
+          : "rgba(185, 28, 28, 0.55)";
         ctx.lineWidth = 1.75;
       } else if (isActive) {
         ctx.strokeStyle = b.node.colour || "#247b50";
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = dark ? 0.72 : 0.55;
         ctx.lineWidth = 1.8;
       } else {
-        ctx.strokeStyle = "rgba(24, 24, 23, 0.18)";
+        ctx.strokeStyle = dark
+          ? "rgba(244, 244, 245, 0.2)"
+          : "rgba(24, 24, 23, 0.18)";
         ctx.lineWidth = 1.2;
       }
 
@@ -244,9 +256,9 @@ export function SpiderwebCanvas({
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       if (node.kind === "ceo") {
-        ctx.fillStyle = "#1d1f20";
+        ctx.fillStyle = dark ? "#f4f4f5" : "#1d1f20";
       } else if (isStale) {
-        ctx.fillStyle = "#d4d4cf";
+        ctx.fillStyle = dark ? "#3f3f46" : "#d4d4cf";
       } else {
         ctx.fillStyle = node.colour || "#247b50";
       }
@@ -255,17 +267,23 @@ export function SpiderwebCanvas({
       // Node border
       ctx.lineWidth = isHover ? 2.5 : 1.5;
       ctx.strokeStyle = isBlocked
-        ? "#b91c1c"
+        ? dark
+          ? "#f87171"
+          : "#b91c1c"
         : isHover
-          ? "#181817"
-          : "#ffffff";
+          ? dark
+            ? "#f4f4f5"
+            : "#181817"
+          : dark
+            ? "#151518"
+            : "#ffffff";
       ctx.stroke();
 
       // Label
       ctx.textAlign = "center";
       if (node.kind === "ceo") {
         ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = dark ? "#111113" : "#ffffff";
         ctx.fillText("CEO", x, y + 3.5);
       } else {
         const label =
@@ -274,12 +292,18 @@ export function SpiderwebCanvas({
           node.kind === "studio"
             ? '600 11.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif'
             : '500 10.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
-        ctx.fillStyle = isStale ? "#787872" : "#181817";
+        ctx.fillStyle = isStale
+          ? dark
+            ? "#71717a"
+            : "#787872"
+          : dark
+            ? "#e4e4e7"
+            : "#181817";
         ctx.fillText(label, x, y + radius + 13);
       }
       ctx.restore();
     }
-  }, [graph, width, height, tick, hovered]);
+  }, [graph, width, height, tick, hovered, theme]);
 
   function hitTest(clientX: number, clientY: number): SpiderwebNode | null {
     const canvas = canvasRef.current;

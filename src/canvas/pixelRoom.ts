@@ -20,6 +20,7 @@ export interface RoomRenderOptions {
   frame: number;
   selectedAgentId: string | null;
   hoveredAgentId: string | null;
+  theme?: "dark" | "light";
 }
 
 export const FALLBACK_PRESET: PresetManifest = {
@@ -49,8 +50,76 @@ export const FALLBACK_PRESET: PresetManifest = {
   ],
 };
 
-function getStylePalette(preset: PresetManifest, roomStyle: string) {
+function getStylePalette(
+  preset: PresetManifest,
+  roomStyle: string,
+  dark: boolean
+) {
   const base = preset.palette;
+  if (dark) {
+    switch (roomStyle) {
+      case "research-lab":
+        return {
+          ...base,
+          floorLight: "#191c20",
+          floorDark: "#14171a",
+          wall: "#20242a",
+          trim: "#323842",
+          desk: "#3d4652",
+          deskTop: "#525e6e",
+        };
+      case "war-room":
+        return {
+          ...base,
+          floorLight: "#1b1a18",
+          floorDark: "#151412",
+          wall: "#23211e",
+          trim: "#3a3632",
+          desk: "#44403c",
+          deskTop: "#57534e",
+        };
+      case "desk-loft":
+        return {
+          ...base,
+          floorLight: "#1f1b16",
+          floorDark: "#191612",
+          wall: "#26211c",
+          trim: "#3f362c",
+          desk: "#5c3f26",
+          deskTop: "#785334",
+        };
+      case "atelier":
+        return {
+          ...base,
+          floorLight: "#1e1c1a",
+          floorDark: "#181614",
+          wall: "#262320",
+          trim: "#3e3934",
+          desk: "#634c35",
+          deskTop: "#7f6346",
+        };
+      case "screening-room":
+        return {
+          ...base,
+          floorLight: "#16161b",
+          floorDark: "#111116",
+          wall: "#1e1e26",
+          trim: "#343442",
+          desk: "#353442",
+          deskTop: "#49485a",
+        };
+      default:
+        return {
+          ...base,
+          floorLight: "#1a1a1d",
+          floorDark: "#151518",
+          wall: "#212126",
+          trim: "#34343c",
+          desk: "#63472f",
+          deskTop: "#7d5b3d",
+        };
+    }
+  }
   switch (roomStyle) {
     case "research-lab":
       return {
@@ -209,7 +278,8 @@ function drawBackWallDecor(
   roomStyle: string,
   accent: string,
   trim: string,
-  frame: number
+  frame: number,
+  dark: boolean
 ) {
   // Baseboard trim
   ctx.fillStyle = trim;
@@ -219,14 +289,21 @@ function drawBackWallDecor(
     // Wide storyboard / screening monitor on back wall
     const sw = Math.min(220, width * 0.42);
     const sx = Math.floor((width - sw) / 2);
-    ctx.fillStyle = "#1e293b";
+    ctx.fillStyle = "#111114";
     ctx.fillRect(sx, 14, sw, wallHeight - 28);
-    ctx.fillStyle = "#334155";
+    ctx.fillStyle = "#27272e";
     ctx.fillRect(sx + 6, 20, sw - 12, wallHeight - 40);
     // Storyboard frames
     const frameW = Math.floor((sw - 28) / 3);
     for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = i === Math.floor(frame / 10) % 3 ? "#fef3c7" : "#cbd5e1";
+      ctx.fillStyle =
+        i === Math.floor(frame / 10) % 3
+          ? dark
+            ? "#d97706"
+            : "#fef3c7"
+          : dark
+            ? "#3f3f46"
+            : "#cbd5e1";
       ctx.fillRect(sx + 10 + i * (frameW + 4), 24, frameW, wallHeight - 48);
     }
     return;
@@ -239,14 +316,23 @@ function drawBackWallDecor(
   const winH = Math.max(36, wallHeight - 28);
   ctx.fillStyle = trim;
   ctx.fillRect(winX - 3, winY - 3, winW + 6, winH + 6);
-  ctx.fillStyle = "#dbeafe";
+  ctx.fillStyle = dark ? "#181a24" : "#dbeafe";
   ctx.fillRect(winX, winY, winW, winH);
-  // Subtle cloud
-  ctx.fillStyle = "rgba(255,255,255,0.85)";
-  ctx.fillRect(winX + 10 + (Math.floor(frame / 16) % 14), winY + 10, 18, 6);
-  ctx.fillRect(winX + 40, winY + 18, 14, 5);
+  // Subtle cloud (light) or quiet stars/moon (dark)
+  if (dark) {
+    ctx.fillStyle = "rgba(244, 244, 245, 0.72)";
+    ctx.fillRect(winX + 12, winY + 9, 2, 2);
+    ctx.fillRect(winX + 52, winY + 11, 2, 2);
+    ctx.fillRect(winX + 26, winY + 22, 2, 2);
+    ctx.fillStyle = "#fde68a";
+    ctx.fillRect(winX + 54, winY + 6, 5, 5);
+  } else {
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.fillRect(winX + 10 + (Math.floor(frame / 16) % 14), winY + 10, 18, 6);
+    ctx.fillRect(winX + 40, winY + 18, 14, 5);
+  }
   // Window muntins
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = dark ? "#3f3f46" : "#ffffff";
   ctx.fillRect(winX + Math.floor(winW / 2) - 1, winY, 3, winH);
   ctx.fillRect(winX, winY + Math.floor(winH / 2) - 1, winW, 3);
 
@@ -348,17 +434,28 @@ export function renderPixelOfficeRoom(opts: RoomRenderOptions): AgentHitBox[] {
     frame,
     selectedAgentId,
     hoveredAgentId,
+    theme = "light",
   } = opts;
 
+  const dark = theme === "dark";
   ctx.imageSmoothingEnabled = false;
-  const pal = getStylePalette(preset, room.style);
+  const pal = getStylePalette(preset, room.style, dark);
   const accent = studioColour || pal.accent;
   const wallHeight = Math.max(66, Math.floor(height * 0.28));
 
   // 1. Back wall
   ctx.fillStyle = pal.wall;
   ctx.fillRect(0, 0, width, wallHeight);
-  drawBackWallDecor(ctx, width, wallHeight, room.style, accent, pal.trim, frame);
+  drawBackWallDecor(
+    ctx,
+    width,
+    wallHeight,
+    room.style,
+    accent,
+    pal.trim,
+    frame,
+    dark
+  );
 
   // 2. Checkered / plank pixel floor
   const tileSize = 24;
@@ -400,7 +497,7 @@ export function renderPixelOfficeRoom(opts: RoomRenderOptions): AgentHitBox[] {
 
     ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
     ctx.textAlign = "center";
-    ctx.fillStyle = "#5c5c58";
+    ctx.fillStyle = dark ? "#a1a1aa" : "#5c5c58";
     ctx.fillText(
       "Room ready — connect or assign an agent to populate this desk",
       width / 2,
@@ -488,14 +585,32 @@ export function renderPixelOfficeRoom(opts: RoomRenderOptions): AgentHitBox[] {
     ctx.textAlign = "center";
     const nameText = agent.name.length > 18 ? `${agent.name.slice(0, 17)}…` : agent.name;
     const nameW = ctx.measureText(nameText).width + 14;
-    ctx.fillStyle = isSelected ? "#1d1f20" : "rgba(255, 255, 255, 0.92)";
+    ctx.fillStyle = isSelected
+      ? dark
+        ? "#f4f4f5"
+        : "#1d1f20"
+      : dark
+        ? "rgba(21, 21, 24, 0.92)"
+        : "rgba(255, 255, 255, 0.92)";
     drawRoundedPill(ctx, cx - nameW / 2, labelY - 11, nameW, 17, 6);
     ctx.fill();
-    ctx.strokeStyle = isSelected ? "#1d1f20" : "rgba(24, 24, 23, 0.12)";
+    ctx.strokeStyle = isSelected
+      ? dark
+        ? "#f4f4f5"
+        : "#1d1f20"
+      : dark
+        ? "rgba(244, 244, 245, 0.16)"
+        : "rgba(24, 24, 23, 0.12)";
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    ctx.fillStyle = isSelected ? "#ffffff" : "#181817";
+    ctx.fillStyle = isSelected
+      ? dark
+        ? "#111113"
+        : "#ffffff"
+      : dark
+        ? "#f4f4f5"
+        : "#181817";
     ctx.fillText(nameText, cx, labelY + 1);
 
     const statusText = (agent.statusLine || agent.state || "").trim();
@@ -503,7 +618,7 @@ export function renderPixelOfficeRoom(opts: RoomRenderOptions): AgentHitBox[] {
       ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
       const clipped =
         statusText.length > 26 ? `${statusText.slice(0, 25)}…` : statusText;
-      ctx.fillStyle = "#5c5c58";
+      ctx.fillStyle = dark ? "#a1a1aa" : "#5c5c58";
       ctx.fillText(clipped, cx, labelY + 16);
     }
 
